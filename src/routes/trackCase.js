@@ -52,18 +52,20 @@ router.post(
           `SELECT c.id, c.evident_case_number, c.status, c.evident_status, c.booked_on, c.arrived_on, c.ship_date,
                   c.doctor_email, c.doctor_phone,
                   COALESCE(array_agg(cl.email) FILTER (WHERE cl.email IS NOT NULL), '{}') AS client_emails,
-                  COALESCE(array_agg(cl.phone) FILTER (WHERE cl.phone IS NOT NULL), '{}') AS client_phones
+                  COALESCE(array_agg(cl.phone) FILTER (WHERE cl.phone IS NOT NULL), '{}') AS client_phones,
+                  ec.emails AS evident_emails, ec.phone AS evident_phone, ec.mobile AS evident_mobile
            FROM cases c
            LEFT JOIN clients cl ON (c.evident_customer_code IS NOT NULL AND cl.evident_customer_code = c.evident_customer_code)
                                 OR (c.evident_customer_code IS NULL AND cl.doctor_name = c.client_name)
+           LEFT JOIN evident_customers ec ON ec.code = c.evident_customer_code
            WHERE c.evident_case_number = $1 AND c.case_number LIKE 'EVD-%'
-           GROUP BY c.id`,
+           GROUP BY c.id, ec.code`,
           [evidentRef]
         )
         const ev = found[0]
         const matches = ev && contactMatches(contact, {
-          emails: [ev.doctor_email, ...ev.client_emails],
-          phones: [ev.doctor_phone, ...ev.client_phones],
+          emails: [ev.doctor_email, ...ev.client_emails, ...(ev.evident_emails || [])],
+          phones: [ev.doctor_phone, ...ev.client_phones, ev.evident_phone, ev.evident_mobile],
         })
         if (!matches) return res.status(404).json({ error: NOT_FOUND_MESSAGE })
         const { rows: events } = await db.query(
