@@ -63,6 +63,7 @@ test('Held shows as In Production with the hold flag', () => {
   const v = evidentTrackingView({ ...base, evident_status: 'Held' }, [], '2026-11-28')
   assert.equal(v.status, 'In Production')
   assert.equal(v.onHold, true)
+  assert.equal(v.estCompletionDate, null)
 })
 
 test('a sent case shows Shipped on its ship date and no estimate', () => {

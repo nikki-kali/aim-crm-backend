@@ -57,7 +57,9 @@ function verificationEmail(code) {
 // { required: false } immediately for a known email (nothing sent); for an
 // unrecognized one, generates+stores a code, emails it, and returns
 // { required: true } so the frontend can show the code-entry step.
-async function requestVerification(email) {
+// `force` always sends a code, even for a known email (used by Track Your
+// Case's opt-in, where "known somewhere in the CRM" is not proof enough).
+async function requestVerification(email, { force = false } = {}) {
   const e = normalizeEmail(email)
   if (!e) {
     const err = new Error('email is required')
@@ -65,7 +67,7 @@ async function requestVerification(email) {
     throw err
   }
 
-  if (await isKnownEmail(e)) {
+  if (!force && (await isKnownEmail(e))) {
     return { required: false }
   }
 

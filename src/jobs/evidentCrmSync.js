@@ -5,6 +5,7 @@ const { HISTORY_LOADED_THROUGH } = require('../services/evidentCaseSync')
 const { claimJobRun, releaseJobRun, todayEt } = require('../services/cronRuns')
 const { sendEmail } = require('../services/email')
 const { APPROVER_EMAIL } = require('../services/reportApproval')
+const { notifyCaseSubscribers, enabled: statusEmailsEnabled } = require('../services/caseStatusEmails')
 
 // The Evident -> CRM case sync (services/evidentCaseSync.js) for the days that
 // have ended. Evident's "- AIM CRM" reports for business day D arrive on D
@@ -127,6 +128,17 @@ async function runEvidentCrmSyncJob({ source = 'cron', force = false, deps = {} 
   if (failed) {
     await release('evident-crm-sync', day)
     return 'failed'
+  }
+  // Doctors' opt-in status emails, only after a real sync that fully succeeded.
+  const notify = deps.notify || notifyCaseSubscribers
+  const emailsOn = deps.statusEmailsEnabled ? deps.statusEmailsEnabled() : statusEmailsEnabled()
+  if (apply && summaries.length && emailsOn) {
+    try {
+      const n = await notify({ send: deps.sendToDoctor || ((msg) => sendEmail(msg)), today: day })
+      console.log('[evident-crm-sync] case status emails:', JSON.stringify(n))
+    } catch (err) {
+      console.error('[evident-crm-sync] case status emails failed:', err)
+    }
   }
   return apply ? 'ran' : 'dry-run'
 }

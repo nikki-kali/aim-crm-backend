@@ -32,6 +32,32 @@ const CRM_STATUS_TO_PUBLIC = {
 
 const OPEN_PUBLIC = new Set(['Case Received', 'In Production', 'Ready to Ship'])
 
+// Shown next to the planned ship date. One place to change it once Elizabeth
+// confirms what Evident's "Last (Shipping)" date means.
+const ESTIMATE_LABEL = 'Estimated completion'
+
+const LAB_PHONE = '(718) 854-3900'
+
+const NOTICES = {
+  hold: `This case is on hold. Please call us at ${LAB_PHONE} so we can keep it moving.`,
+  Cancelled: `This case was cancelled. If that's unexpected, call us at ${LAB_PHONE}.`,
+  Closed: `This case is closed. For details, call us at ${LAB_PHONE}.`,
+}
+
+// A private link stops working this many days after the case leaves the lab.
+const LINK_DAYS_AFTER_CLOSE = 60
+
+const crypto = require('crypto')
+const newTrackingToken = () => crypto.randomBytes(16).toString('base64url')
+const isTrackingToken = (t) => typeof t === 'string' && /^[A-Za-z0-9_-]{22}$/.test(t)
+
+// "BRIAN, JUSTIN" -> "B.J." (in the order Evident lists the name). Enough for
+// an office to tell its cases apart, without showing the patient's name.
+function patientInitials(name) {
+  const parts = String(name || '').split(/[\s,]+/).filter((p) => /^[A-Za-z]/.test(p)).slice(0, 3)
+  return parts.length ? parts.map((p) => `${p[0].toUpperCase()}.`).join('') : null
+}
+
 // "10150", "#10150", "EVD-10150", "evd 10150" -> "10150"; anything else -> null.
 function evidentRefFromInput(input) {
   const m = String(input || '').trim().match(/^(?:evd[-\s]?|#)?\s*(\d{3,7})$/i)
@@ -96,26 +122,51 @@ function evidentTrackingView(row, events = [], today) {
 
   // The planned ship date, only while the case is open and the date is
   // still ahead (a passed date would mislead).
+  // Not while on hold: the date can't be trusted until the case moves again.
   const plan = dayOf(row.ship_date)
-  const estCompletionDate = OPEN_PUBLIC.has(status) && plan && (!today || plan >= today) ? pageDate(plan) : null
+  const estCompletionDate = OPEN_PUBLIC.has(status) && row.evident_status !== 'Held' && plan && (!today || plan >= today) ? pageDate(plan) : null
 
+  const onHold = row.evident_status === 'Held'
   return {
     caseNumber: row.evident_case_number,
+    patientInitials: patientInitials(row.patient),
     status,
     dueDate: null, // Evident's due date is not available to us
     estCompletionDate,
-    onHold: row.evident_status === 'Held',
+    estimateLabel: ESTIMATE_LABEL,
+    onHold,
+    notice: onHold ? NOTICES.hold : NOTICES[status] || null,
     stages: EVIDENT_STAGES,
     history,
     pickup: null,
   }
 }
 
+// What a status email is about: the step plus whether it is on hold.
+const stateKey = (view) => `${view.status}${view.onHold ? '|hold' : ''}`
+
+// A closed case's link works for LINK_DAYS_AFTER_CLOSE days after it left
+// the lab (or after its last sync, when no ship date is known).
+function linkExpired(row, view, today) {
+  if (OPEN_PUBLIC.has(view.status)) return false
+  const closedOn = dayOf(row.ship_date) || dayOf(row.evident_synced_at) || dayOf(row.updated_at)
+  if (!closedOn || !today) return false
+  const ms = Date.parse(`${today}T00:00:00Z`) - Date.parse(`${closedOn}T00:00:00Z`)
+  return ms > LINK_DAYS_AFTER_CLOSE * 86400000
+}
+
 module.exports = {
   EVIDENT_STAGES,
+  ESTIMATE_LABEL,
+  LINK_DAYS_AFTER_CLOSE,
   evidentRefFromInput,
   contactMatches,
   phoneKey,
   pageDate,
+  patientInitials,
   evidentTrackingView,
+  stateKey,
+  linkExpired,
+  newTrackingToken,
+  isTrackingToken,
 }

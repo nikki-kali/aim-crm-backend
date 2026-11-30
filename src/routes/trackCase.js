@@ -3,7 +3,12 @@ const cors = require('cors')
 const db = require('../config/db')
 const rateLimiter = require('../middleware/rateLimiter')
 const { STAGES } = require('../constants/caseStages')
-const { evidentRefFromInput, contactMatches, evidentTrackingView } = require('../services/caseTracking')
+const {
+  evidentRefFromInput, contactMatches, evidentTrackingView, linkExpired, newTrackingToken, isTrackingToken,
+} = require('../services/caseTracking')
+const { CASE_FIELDS, subscribe, unsubscribe, enabled: statusEmailsEnabled } = require('../services/caseStatusEmails')
+const { requestVerification, verifyToken } = require('../services/emailVerification')
+const { sendEmail } = require('../services/email')
 const { todayEt } = require('../services/cronRuns')
 
 const router = express.Router()
@@ -29,6 +34,127 @@ function digitsOnly(value) {
 // valid.
 const NOT_FOUND_MESSAGE =
   "We couldn't find a matching case. Double-check your case number and the email or phone number on file with us."
+const LINK_MESSAGE =
+  "This tracking link isn't working anymore. Look up the case with its number and the email or phone on file."
+
+// --- Evident cases (case_number "EVD-<ref>") --------------------------------
+
+// One Evident case with every email and phone on file for its practice.
+async function loadEvidentCase(where, value) {
+  const { rows } = await db.query(
+    `SELECT ${CASE_FIELDS}, c.doctor_email, c.doctor_phone,
+            COALESCE(array_agg(cl.email) FILTER (WHERE cl.email IS NOT NULL), '{}') AS client_emails,
+            COALESCE(array_agg(cl.phone) FILTER (WHERE cl.phone IS NOT NULL), '{}') AS client_phones,
+            ec.emails AS evident_emails, ec.phone AS evident_phone, ec.mobile AS evident_mobile
+     FROM cases c
+     LEFT JOIN clients cl ON (c.evident_customer_code IS NOT NULL AND cl.evident_customer_code = c.evident_customer_code)
+                          OR (c.evident_customer_code IS NULL AND cl.doctor_name = c.client_name)
+     LEFT JOIN evident_customers ec ON ec.code = c.evident_customer_code
+     WHERE ${where} AND c.case_number LIKE 'EVD-%'
+     GROUP BY c.id, ec.code`,
+    [value]
+  )
+  return rows[0] || null
+}
+
+const onFile = (ev) => ({
+  emails: [ev.doctor_email, ...ev.client_emails, ...(ev.evident_emails || [])],
+  phones: [ev.doctor_phone, ...ev.client_phones, ev.evident_phone, ev.evident_mobile],
+})
+
+// The case's private link code, made on first use.
+async function ensureTrackingToken(ev) {
+  if (ev.tracking_token) return ev.tracking_token
+  const { rows } = await db.query(
+    `UPDATE cases SET tracking_token = COALESCE(tracking_token, $1) WHERE id = $2 RETURNING tracking_token`,
+    [newTrackingToken(), ev.id]
+  )
+  ev.tracking_token = rows[0].tracking_token
+  return ev.tracking_token
+}
+
+// What the page gets. `link` (the private code) only while the link is valid;
+// `canSubscribe` only when status emails are on and the case is still open.
+async function publicView(ev, { giveLink }) {
+  const { rows: events } = await db.query(
+    'SELECT to_status, status_date::text AS status_date FROM case_status_events WHERE case_id = $1 ORDER BY status_date, id',
+    [ev.id]
+  )
+  const today = todayEt()
+  const view = evidentTrackingView(ev, events, today)
+  const expired = linkExpired(ev, view, today)
+  if (giveLink && !expired) view.link = await ensureTrackingToken(ev)
+  view.canSubscribe = !!view.link && statusEmailsEnabled() && OPEN.has(view.status)
+  return view
+}
+
+const OPEN = new Set(['Case Received', 'In Production', 'Ready to Ship'])
+const evidentOn = () => process.env.TRACK_CASE_EVIDENT_ENABLED === 'true'
+// emailVerification signs its tokens with EMAIL_VERIFICATION_SECRET; with it
+// unset the signature is made with an empty key and anyone could forge one.
+const codeProofsTrusted = () => (process.env.EMAIL_VERIFICATION_SECRET || '').length >= 16
+
+// GET /api/track-case/link/:token, the private link the website opens from
+// ?c=<token>. Read-only: it never sends or changes anything (email scanners
+// open links).
+router.get('/link/:token', rateLimiter({ windowMs: 10 * 60 * 1000, max: 60 }), async (req, res, next) => {
+  try {
+    const { token } = req.params
+    if (!evidentOn() || !isTrackingToken(token)) return res.status(404).json({ error: LINK_MESSAGE })
+    const ev = await loadEvidentCase('c.tracking_token = $1', token)
+    if (!ev) return res.status(404).json({ error: LINK_MESSAGE })
+    const view = await publicView(ev, { giveLink: true })
+    if (!view.link) return res.status(404).json({ error: LINK_MESSAGE })
+    res.json(view)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// POST /api/track-case/subscribe { link, email, verifyToken? }
+// Holding the private link is the proof of access to the case. The email must
+// be one already on file for the practice, or confirmed with the 6-digit code
+// (sent from here, confirmed at /api/verify-email/confirm), so nobody can sign
+// someone else's inbox up.
+router.post('/subscribe', rateLimiter({ windowMs: 10 * 60 * 1000, max: 10 }), async (req, res, next) => {
+  try {
+    const { link, email, verifyToken: proof } = req.body
+    if (!statusEmailsEnabled() || !evidentOn()) return res.status(404).json({ error: 'Email updates are not available yet.' })
+    if (!isTrackingToken(link)) return res.status(404).json({ error: LINK_MESSAGE })
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.length > 254) {
+      return res.status(400).json({ error: 'Enter a valid email address.' })
+    }
+    const ev = await loadEvidentCase('c.tracking_token = $1', link)
+    if (!ev) return res.status(404).json({ error: LINK_MESSAGE })
+    const view = await publicView(ev, { giveLink: true })
+    if (!view.link) return res.status(404).json({ error: LINK_MESSAGE })
+    if (!OPEN.has(view.status)) return res.status(409).json({ error: 'This case has already left the lab, so there are no more updates to send.' })
+
+    const known = onFile(ev).emails.some((e) => e && e.trim().toLowerCase() === email.trim().toLowerCase())
+    if (!known && !(typeof proof === 'string' && codeProofsTrusted() && verifyToken(email, proof))) {
+      // Without the signing secret a code proves nothing, so only on-file emails can sign up.
+      if (!codeProofsTrusted()) return res.status(400).json({ error: 'Use the email address we have on file for your practice.' })
+      await requestVerification(email, { force: true })
+      return res.json({ codeRequired: true })
+    }
+    const result = await subscribe({ caseRow: ev, view, email, send: (msg) => sendEmail(msg) })
+    res.json({ subscribed: true, already: result === 'already' })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// POST /api/track-case/unsubscribe { u } from the website's "Stop emails"
+// button (the email's link only opens the page, so a scanner can't trigger it).
+router.post('/unsubscribe', rateLimiter({ windowMs: 10 * 60 * 1000, max: 20 }), async (req, res, next) => {
+  try {
+    const ok = await unsubscribe(req.body.u)
+    if (!ok) return res.status(404).json({ error: 'That unsubscribe link is not valid.' })
+    res.json({ unsubscribed: true })
+  } catch (err) {
+    next(err)
+  }
+})
 
 // Stricter than web-leads' rate limit (8/10min) since this endpoint's whole
 // purpose is a lookup that must not be brute-forceable — still generous
@@ -46,33 +172,11 @@ router.post(
       // Evident cases, looked up by the plain Evident number. Off until
       // TRACK_CASE_EVIDENT_ENABLED is 'true' on Render; until then the
       // lookup works exactly as before.
-      const evidentRef = process.env.TRACK_CASE_EVIDENT_ENABLED === 'true' ? evidentRefFromInput(caseNumber) : null
+      const evidentRef = evidentOn() ? evidentRefFromInput(caseNumber) : null
       if (evidentRef) {
-        const { rows: found } = await db.query(
-          `SELECT c.id, c.evident_case_number, c.status, c.evident_status, c.booked_on, c.arrived_on, c.ship_date,
-                  c.doctor_email, c.doctor_phone,
-                  COALESCE(array_agg(cl.email) FILTER (WHERE cl.email IS NOT NULL), '{}') AS client_emails,
-                  COALESCE(array_agg(cl.phone) FILTER (WHERE cl.phone IS NOT NULL), '{}') AS client_phones,
-                  ec.emails AS evident_emails, ec.phone AS evident_phone, ec.mobile AS evident_mobile
-           FROM cases c
-           LEFT JOIN clients cl ON (c.evident_customer_code IS NOT NULL AND cl.evident_customer_code = c.evident_customer_code)
-                                OR (c.evident_customer_code IS NULL AND cl.doctor_name = c.client_name)
-           LEFT JOIN evident_customers ec ON ec.code = c.evident_customer_code
-           WHERE c.evident_case_number = $1 AND c.case_number LIKE 'EVD-%'
-           GROUP BY c.id, ec.code`,
-          [evidentRef]
-        )
-        const ev = found[0]
-        const matches = ev && contactMatches(contact, {
-          emails: [ev.doctor_email, ...ev.client_emails, ...(ev.evident_emails || [])],
-          phones: [ev.doctor_phone, ...ev.client_phones, ev.evident_phone, ev.evident_mobile],
-        })
-        if (!matches) return res.status(404).json({ error: NOT_FOUND_MESSAGE })
-        const { rows: events } = await db.query(
-          'SELECT to_status, status_date::text AS status_date FROM case_status_events WHERE case_id = $1 ORDER BY status_date, id',
-          [ev.id]
-        )
-        return res.json(evidentTrackingView(ev, events, todayEt()))
+        const ev = await loadEvidentCase('c.evident_case_number = $1', evidentRef)
+        if (!ev || !contactMatches(contact, onFile(ev))) return res.status(404).json({ error: NOT_FOUND_MESSAGE })
+        return res.json(await publicView(ev, { giveLink: true }))
       }
 
       const { rows } = await db.query(
