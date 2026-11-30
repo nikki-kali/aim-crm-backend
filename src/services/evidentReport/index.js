@@ -281,7 +281,7 @@ async function runEvidentReport({ requireEviSmart = false } = {}) {
 
   // Total Booked Cases + Total WIP table for BOOKED_WIP_SUMMARY_TO (user,
   // 2026-12-01). Same figures as the dashboard just sent; never throws.
-  await sendBookedWipSummary(aggregate)
+  await sendBookedWipSummary(aggregate, { messages: allMessages })
 
   // The log-write gate excludes the two YTD Booked Cases reports and the
   // new MTD Booked Daily Update report — none of their arrival cadence is
@@ -368,7 +368,7 @@ async function sendBookedWipSummaryPreview({ to } = {}) {
   aggregate.eviSmart = applyEmailMtdTotals(eviDay.totals, aggregate)
   applyArrivalsBooked(aggregate, eviDay.totals, runDate)
   await applyLabTotals(aggregate, allMessages, runDate)
-  return sendBookedWipSummary(aggregate, { to: to || [APPROVER_EMAIL] })
+  return sendBookedWipSummary(aggregate, { to: to || [APPROVER_EMAIL], messages: allMessages })
 }
 
 module.exports = { runEvidentReport, sendEvidentReportForApproval, sendBookedWipSummaryPreview, applyEvidentMtdToGoals }
