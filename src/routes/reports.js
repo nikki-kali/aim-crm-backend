@@ -13,7 +13,7 @@ const {
   sendRepDailyReport, sendRepDailyReportForApproval, buildDailyReportHtml, computeDailyDoctorStatus,
   REPORT_CC: DAILY_REPORT_CC,
 } = require('../services/salesRepDailyReport')
-const { runEvidentReport, sendEvidentReportForApproval } = require('../services/evidentReport')
+const { runEvidentReport, sendEvidentReportForApproval, sendBookedWipSummaryPreview } = require('../services/evidentReport')
 const { STALE_CLAIM_MINUTES, APPROVER_EMAIL, peekApprovalToken, consumeApprovalToken, markApprovalTokenSent, peekStaleUnsentClaim, claimFreshPreview } = require('../services/reportApproval')
 const contentApprovalRequest = require('../services/contentApproval/requestEmail')
 const winbackApproval = require('../services/winbackApproval')
@@ -511,6 +511,18 @@ router.post('/evident-report/send-for-approval', auth, requireAdmin, async (req,
   try {
     const result = await sendEvidentReportForApproval()
     res.json({ success: true, message: `Report preview sent to ${APPROVER_EMAIL} for approval.`, subject: result.subject })
+  } catch (err) { next(err) }
+})
+
+// POST /api/reports/booked-wip-summary/preview — admin-only. Emails
+// APPROVER_EMAIL the Booked Cases & WIP table built from today's live
+// figures. The real send to BOOKED_WIP_SUMMARY_TO happens only after the
+// Leadership Dashboard goes out (services/evidentReport/index.js).
+router.post('/booked-wip-summary/preview', auth, requireAdmin, async (req, res, next) => {
+  try {
+    const result = await sendBookedWipSummaryPreview()
+    if (!result.sent) return res.status(502).json({ error: `Preview not sent: ${result.reason}` })
+    res.json({ success: true, message: `Preview sent to ${APPROVER_EMAIL}.`, subject: result.subject })
   } catch (err) { next(err) }
 })
 

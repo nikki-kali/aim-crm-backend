@@ -7,6 +7,7 @@ const { buildEvidentDay } = require('./evidentDay')
 const { buildCombinedLeadershipEmail } = require('./buildReport')
 const { getHistory, appendRow } = require('./log')
 const { sendEmail } = require('../email')
+const { sendBookedWipSummary } = require('./bookedWipSummary')
 const { APPROVER_EMAIL, createApprovalToken, buildApproveUrl, injectApprovalBanner } = require('../reportApproval')
 const { buildHoldUrl } = require('../reportHold')
 const { todayEt } = require('../cronRuns')
@@ -278,6 +279,10 @@ async function runEvidentReport({ requireEviSmart = false } = {}) {
     html,
   })
 
+  // Total Booked Cases + Total WIP table for BOOKED_WIP_SUMMARY_TO (user,
+  // 2026-12-01). Same figures as the dashboard just sent; never throws.
+  await sendBookedWipSummary(aggregate)
+
   // The log-write gate excludes the two YTD Booked Cases reports and the
   // new MTD Booked Daily Update report — none of their arrival cadence is
   // confirmed yet (MTD Booked Daily Update only started arriving
@@ -351,4 +356,19 @@ async function sendEvidentReportForApproval() {
   return { subject, approveUrl }
 }
 
-module.exports = { runEvidentReport, sendEvidentReportForApproval, applyEvidentMtdToGoals }
+// The Booked Cases & WIP table built from today's live figures, sent only to
+// APPROVER_EMAIL (or `to`) as a preview. No log write, no leadership send.
+async function sendBookedWipSummaryPreview({ to } = {}) {
+  const runDate = lastBusinessDayEasternDateString()
+  const allMessages = await fetchEvidentEmails()
+  const messages = allMessages.filter((m) => m.date === runDate)
+  const aggregate = parseAndAggregate(messages, { runDate })
+  const eviDay = await fetchEviSmartDay(runDate, messages, allMessages)
+  applyEviSmartPrimaryTo(aggregate, eviDay.totals)
+  aggregate.eviSmart = applyEmailMtdTotals(eviDay.totals, aggregate)
+  applyArrivalsBooked(aggregate, eviDay.totals, runDate)
+  await applyLabTotals(aggregate, allMessages, runDate)
+  return sendBookedWipSummary(aggregate, { to: to || [APPROVER_EMAIL] })
+}
+
+module.exports = { runEvidentReport, sendEvidentReportForApproval, sendBookedWipSummaryPreview, applyEvidentMtdToGoals }
