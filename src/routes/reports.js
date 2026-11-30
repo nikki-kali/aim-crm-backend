@@ -518,11 +518,16 @@ router.post('/evident-report/send-for-approval', auth, requireAdmin, async (req,
 // APPROVER_EMAIL the Booked Cases & WIP table built from today's live
 // figures. The real send to BOOKED_WIP_SUMMARY_TO happens only after the
 // Leadership Dashboard goes out (services/evidentReport/index.js).
+// Optional body { to: 'media@aimdentallab.com' } sends it to media@ instead
+// (user, 2026-12-01); no other address is accepted.
+const BOOKED_WIP_PREVIEW_TO = ['media@aimdentallab.com', APPROVER_EMAIL]
 router.post('/booked-wip-summary/preview', auth, requireAdmin, async (req, res, next) => {
   try {
-    const result = await sendBookedWipSummaryPreview()
+    const to = req.body && req.body.to ? String(req.body.to).trim().toLowerCase() : APPROVER_EMAIL
+    if (!BOOKED_WIP_PREVIEW_TO.includes(to)) return res.status(400).json({ error: `to must be one of ${BOOKED_WIP_PREVIEW_TO.join(', ')}` })
+    const result = await sendBookedWipSummaryPreview({ to: [to] })
     if (!result.sent) return res.status(502).json({ error: `Preview not sent: ${result.reason}` })
-    res.json({ success: true, message: `Preview sent to ${APPROVER_EMAIL}.`, subject: result.subject })
+    res.json({ success: true, message: `Preview sent to ${to}.`, subject: result.subject })
   } catch (err) { next(err) }
 })
 
