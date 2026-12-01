@@ -47,22 +47,23 @@ const NOTICES = {
 // A private link stops working this many days after the case leaves the lab.
 const LINK_DAYS_AFTER_CLOSE = 60
 
-// A case's tracking code: 8 characters a doctor can type ("K7Q2-9XTM"), also
-// used in the private link. Letters that look like digits (I, L, O, U) are
-// left out, and typed ones are read as the digit they look like. 32^8 codes,
-// with lookups rate limited, so guessing one is not practical. Cases looked
+// A case's tracking code: 10 characters a doctor can type ("K7Q2X-9XTM4"),
+// also used in the private link. Letters that look like digits (I, L, O, U)
+// are left out, and typed ones are read as the digit they look like. 32^10
+// (about 10^15) codes, with lookups limited per computer and site-wide
+// (routes/trackCase.js), so guessing one is not practical. Cases looked
 // up before 2026-12-01 may still carry an older 22-character code; those
 // links keep working.
 const crypto = require('crypto')
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 function newTrackingToken() {
-  const bytes = crypto.randomBytes(8)
+  const bytes = crypto.randomBytes(10)
   let code = ''
   for (const b of bytes) code += CODE_ALPHABET[b & 31]
   return code
 }
 const LEGACY_TOKEN = /^[A-Za-z0-9_-]{22}$/
-const SHORT_CODE = /^[0-9A-HJKMNP-TV-Z]{8}$/
+const SHORT_CODE = /^[0-9A-HJKMNP-TV-Z]{10}$/
 
 // What was typed or linked -> the stored code, or null.
 function normalizeTrackingCode(input) {
@@ -73,8 +74,8 @@ function normalizeTrackingCode(input) {
   return SHORT_CODE.test(c) ? c : null
 }
 const isTrackingToken = (t) => normalizeTrackingCode(t) === t && t !== null
-// "K7Q29XTM" -> "K7Q2-9XTM" for showing; older long codes are not shown.
-const formatTrackingCode = (code) => (typeof code === 'string' && SHORT_CODE.test(code) ? `${code.slice(0, 4)}-${code.slice(4)}` : null)
+// "K7Q2X9XTM4" -> "K7Q2X-9XTM4" for showing; older long codes are not shown.
+const formatTrackingCode = (code) => (typeof code === 'string' && SHORT_CODE.test(code) ? `${code.slice(0, 5)}-${code.slice(5)}` : null)
 
 // "BRIAN, JUSTIN" -> "B.J." (in the order Evident lists the name). Enough for
 // an office to tell its cases apart, without showing the patient's name.

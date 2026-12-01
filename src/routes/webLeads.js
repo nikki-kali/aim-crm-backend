@@ -298,9 +298,11 @@ router.post(
         let trackingNote = ''
         if (trackingRequests.enabled()) {
           try {
-            if (await trackingRequests.createTrackingRequest({
+            const made = await trackingRequests.createTrackingRequest({
               leadId: rows[0].id, kind: 'pickup', brand: leadBrand, email, phone, pickupDate, today: todayEt(),
-            })) trackingNote = trackingRequests.TRACKING_NOTE
+            })
+            // Only promise tracking when the email is on file for a practice.
+            if (made && await trackingRequests.emailOnFile(email)) trackingNote = trackingRequests.TRACKING_NOTE
           } catch (err) {
             console.error('web-leads: tracking request failed', err)
           }

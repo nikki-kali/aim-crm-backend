@@ -89,15 +89,27 @@ const evidentOn = () => process.env.TRACK_CASE_EVIDENT_ENABLED === 'true'
 // unset the signature is made with an empty key and anyone could forge one.
 const codeProofsTrusted = () => (process.env.EMAIL_VERIFICATION_SECRET || '').length >= 16
 
+// Site-wide cap on failed code lookups, on top of the per-computer limit, so
+// many computers together can't work through codes. Real doctors rarely miss.
+const FAILED_LOOKUP_WINDOW_MS = 10 * 60 * 1000
+const FAILED_LOOKUP_MAX = 200
+const failedLookups = []
+function tooManyFailedLookups(now = Date.now()) {
+  while (failedLookups.length && failedLookups[0] < now - FAILED_LOOKUP_WINDOW_MS) failedLookups.shift()
+  return failedLookups.length >= FAILED_LOOKUP_MAX
+}
+const noteFailedLookup = () => failedLookups.push(Date.now())
+
 // GET /api/track-case/link/:token, the private link the website opens from
 // ?c=<token>, and the tracking code a doctor types ("K7Q2-9XTM"). Read-only:
 // it never sends or changes anything (email scanners open links).
 router.get('/link/:token', rateLimiter({ windowMs: 10 * 60 * 1000, max: 60 }), async (req, res, next) => {
   try {
+    if (tooManyFailedLookups()) return res.status(429).json({ error: 'Too many lookups right now. Please try again in a few minutes.' })
     const token = normalizeTrackingCode(req.params.token)
-    if (!evidentOn() || !token) return res.status(404).json({ error: LINK_MESSAGE })
+    if (!evidentOn() || !token) { noteFailedLookup(); return res.status(404).json({ error: LINK_MESSAGE }) }
     const ev = await loadEvidentCase('c.tracking_token = $1', token)
-    if (!ev) return res.status(404).json({ error: LINK_MESSAGE })
+    if (!ev) { noteFailedLookup(); return res.status(404).json({ error: LINK_MESSAGE }) }
     const view = await publicView(ev, { giveLink: true })
     if (!view.link) return res.status(404).json({ error: LINK_MESSAGE })
     res.json(view)
@@ -231,3 +243,5 @@ router.post(
 )
 
 module.exports = router
+// For tests.
+module.exports.failedLookupCap = { tooManyFailedLookups, noteFailedLookup, FAILED_LOOKUP_MAX, FAILED_LOOKUP_WINDOW_MS }

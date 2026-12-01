@@ -35,16 +35,16 @@ test('state key changes on a new step and on hold', () => {
   assert.equal(stateKey(evidentTrackingView({ ...base, evident_status: 'Held' }, [], '2026-11-28')), 'In Production|hold')
 })
 
-test('tracking codes: 8 typeable characters, read the way people type them', () => {
+test('tracking codes: 10 typeable characters, read the way people type them', () => {
   const a = newTrackingToken()
-  assert.match(a, /^[0-9A-HJKMNP-TV-Z]{8}$/)
+  assert.match(a, /^[0-9A-HJKMNP-TV-Z]{10}$/)
   assert.equal(isTrackingToken(a), true)
   assert.notEqual(a, newTrackingToken())
-  assert.equal(formatTrackingCode('K7Q29XTM'), 'K7Q2-9XTM')
-  for (const typed of ['K7Q2-9XTM', ' k7q2 9xtm ', 'k7q29xtm']) assert.equal(normalizeTrackingCode(typed), 'K7Q29XTM', typed)
-  assert.equal(normalizeTrackingCode('O1IL-0000'), '01110000') // O reads as 0, I and L as 1
+  assert.equal(formatTrackingCode('K7Q2X9XTM4'), 'K7Q2X-9XTM4')
+  for (const typed of ['K7Q2X-9XTM4', ' k7q2x 9xtm4 ', 'k7q2x9xtm4']) assert.equal(normalizeTrackingCode(typed), 'K7Q2X9XTM4', typed)
+  assert.equal(normalizeTrackingCode('O1IL0-00000'), '0111000000') // O reads as 0, I and L as 1
   assert.equal(normalizeTrackingCode('AAAAAAAAAAAAAAAAAAAAAA'), 'AAAAAAAAAAAAAAAAAAAAAA') // older long links still work
-  for (const bad of ['10060', '', null, 'K7Q2-9XT', 'K7Q2-9XTMM', 'K7Q2-9XU!', 'x'.repeat(23)]) assert.equal(normalizeTrackingCode(bad), null, String(bad))
+  for (const bad of ['10060', '', null, 'K7Q2-9XTM', 'K7Q2X-9XTM', 'K7Q2X-9XTM44', 'K7Q2X-9XU!4', 'x'.repeat(23)]) assert.equal(normalizeTrackingCode(bad), null, String(bad))
   assert.equal(formatTrackingCode('AAAAAAAAAAAAAAAAAAAAAA'), null)
 })
 
@@ -149,9 +149,9 @@ test('a request\'s stop link stops the request and every case email it started',
 
 test('status emails show the tracking code and say where the request came from', () => {
   const v = evidentTrackingView(base, [], '2026-11-28')
-  const { html } = statusEmail({ view: v, token: 'K7Q29XTM', unsubscribeToken: 'B'.repeat(22), customerCode: 'A1129', fromRequest: true })
-  assert.match(html, /Tracking code: <strong[^>]*>K7Q2-9XTM</)
-  assert.match(html, /track-case\?c=K7Q29XTM"/)
+  const { html } = statusEmail({ view: v, token: 'K7Q2X9XTM4', unsubscribeToken: 'B'.repeat(22), customerCode: 'A1129', fromRequest: true })
+  assert.match(html, /Tracking code: <strong[^>]*>K7Q2X-9XTM4</)
+  assert.match(html, /track-case\?c=K7Q2X9XTM4"/)
   assert.match(html, /You sent us this case through our website/)
 })
 

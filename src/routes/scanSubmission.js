@@ -192,7 +192,7 @@ router.post(
             html: scanReceivedEmail({
               doctorName: escapeHtml(name.trim()),
               fileCount: files.length,
-              trackingNote: made ? trackingRequests.TRACKING_NOTE : '',
+              trackingNote: made && await trackingRequests.emailOnFile(email) ? trackingRequests.TRACKING_NOTE : '',
             }),
           })
         } catch (err) {

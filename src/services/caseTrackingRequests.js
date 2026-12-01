@@ -8,8 +8,11 @@
 // code. From then on that address gets the normal status emails
 // (caseStatusEmails.js) for those cases.
 //
-// The practice is found from the request's email or phone in Evident's
-// customer list (evident_customers) and in clients. Everything here is off
+// The practice is found from the request's email in Evident's customer list
+// (evident_customers) and in clients. Only the email: the forms prove the
+// sender controls it (verify-email code), but nothing proves the phone, and a
+// practice's phone is public, so a phone match would let anyone receive that
+// practice's cases. Everything here is off
 // unless CASE_STATUS_EMAILS_ENABLED is 'true'.
 const crypto = require('crypto')
 const db = require('../config/db')
@@ -55,18 +58,22 @@ const TRACKING_NOTE = `
       and a tracking code you can enter at <a href="https://aimdentallab.com/track-case" style="color:#207290">aimdentallab.com/track-case</a>.
     </p>`
 
-// Practices (Evident customer codes) a request belongs to: its email or phone
-// in Evident's customer list or in clients. Phones match on the last 10 digits.
-const PHONE_KEY = (col) => `right(regexp_replace(coalesce(${col}, ''), '\\D', '', 'g'), 10)`
-const PRACTICE_CODES = `
+// Practices (Evident customer codes) whose email on file is the request's.
+const practiceCodesFor = (emailExpr) => `
   SELECT ec.code FROM evident_customers ec
-   WHERE r.email = ANY (SELECT lower(trim(x)) FROM unnest(ec.emails) x)
-      OR (length(${PHONE_KEY('r.phone')}) = 10 AND ${PHONE_KEY('r.phone')} IN (${PHONE_KEY('ec.phone')}, ${PHONE_KEY('ec.mobile')}))
+   WHERE ${emailExpr} = ANY (SELECT lower(trim(x)) FROM unnest(ec.emails) x)
   UNION
   SELECT cl.evident_customer_code FROM clients cl
-   WHERE cl.evident_customer_code IS NOT NULL
-     AND (lower(trim(cl.email)) = r.email
-          OR (length(${PHONE_KEY('r.phone')}) = 10 AND ${PHONE_KEY('r.phone')} = ${PHONE_KEY('cl.phone')}))`
+   WHERE cl.evident_customer_code IS NOT NULL AND lower(trim(cl.email)) = ${emailExpr}`
+const PRACTICE_CODES = practiceCodesFor('r.email')
+
+// Whether an email belongs to a practice we can track for, so the "received"
+// email only promises tracking when it will happen.
+async function emailOnFile(email, query = (s, p) => db.query(s, p)) {
+  if (!email) return false
+  const { rows } = await query(`SELECT 1 FROM (${practiceCodesFor('$1')}) p LIMIT 1`, [String(email).trim().toLowerCase()])
+  return rows.length > 0
+}
 
 // Every case not yet sent to the request's address.
 async function findNewCases(today, query) {
@@ -165,5 +172,5 @@ async function notifyNewCasesForRequests({ send, today, query = (s, p) => db.que
 }
 
 module.exports = {
-  WINDOW_DAYS, enabled, addDays, createTrackingRequest, TRACKING_NOTE, newCasesEmail, notifyNewCasesForRequests, findNewCases,
+  WINDOW_DAYS, enabled, addDays, createTrackingRequest, emailOnFile, TRACKING_NOTE, newCasesEmail, notifyNewCasesForRequests, findNewCases,
 }

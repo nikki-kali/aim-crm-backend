@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
-  addDays, createTrackingRequest, newCasesEmail, notifyNewCasesForRequests, TRACKING_NOTE,
+  addDays, createTrackingRequest, emailOnFile, newCasesEmail, notifyNewCasesForRequests, TRACKING_NOTE,
 } = require('../src/services/caseTrackingRequests')
 const { evidentTrackingView } = require('../src/services/caseTracking')
 const { pickupRequestedEmail, scanReceivedEmail } = require('../src/services/email')
@@ -23,6 +23,16 @@ test('a request covers the request day to 7 days after (or after a later pickup 
   assert.equal(await createTrackingRequest({ leadId: 'l3', kind: 'scan', email: '', today: '2026-12-01', query }), null)
 })
 
+test('a practice is found by the request\'s email only, never its phone', async () => {
+  let sql = ''
+  const query = async (s, p) => { sql = s; return { rows: p[0] === 'front@x.com' ? [{ 1: 1 }] : [] } }
+  assert.equal(await emailOnFile(' Front@X.com ', query), true)
+  assert.equal(await emailOnFile('other@x.com', query), false)
+  assert.equal(await emailOnFile('', query), false)
+  assert.equal(/phone|mobile/.test(sql), false)
+  assert.equal(/phone|mobile/.test(require('fs').readFileSync(require.resolve('../src/services/caseTrackingRequests'), 'utf8').split('const PRACTICE_CODES')[1].split('\n')[0]), false)
+})
+
 test('the received emails mention the tracking only when asked to', () => {
   const plain = pickupRequestedEmail({ doctorName: 'Dr. A', brand: 'Aim Dental' })
   assert.equal(plain.includes('tracking code'), false)
@@ -37,19 +47,19 @@ test('the received emails mention the tracking only when asked to', () => {
 
 test('new-case email: each case with its link and typed code; no patient name', () => {
   const cases = [caseRow(10181), caseRow(10182, { evident_status: 'Held' })].map((r, i) => ({
-    view: evidentTrackingView(r, [], '2026-12-02'), code: ['K7Q29XTM', 'ABCD1234'][i],
+    view: evidentTrackingView(r, [], '2026-12-02'), code: ['K7Q2X9XTM4', 'ABCD12345E'][i],
   }))
-  const one = newCasesEmail({ brand: 'Aim Dental', cases: cases.slice(0, 1), unsubscribeUrl: 'https://aimdentallab.com/track-case?c=K7Q29XTM&u=R' })
+  const one = newCasesEmail({ brand: 'Aim Dental', cases: cases.slice(0, 1), unsubscribeUrl: 'https://aimdentallab.com/track-case?c=K7Q2X9XTM4&u=R' })
   assert.equal(one.subject, 'Case 10181: your tracking link and code')
-  assert.match(one.html, /K7Q2-9XTM/)
-  assert.match(one.html, /track-case\?c=K7Q29XTM"/)
+  assert.match(one.html, /K7Q2X-9XTM4/)
+  assert.match(one.html, /track-case\?c=K7Q2X9XTM4"/)
   assert.match(one.html, /December 9, 2026/)
   assert.match(one.html, /Stop these emails/)
   assert.equal(one.html.includes('BRIAN'), false)
   const two = newCasesEmail({ brand: 'Kings Highway', cases, unsubscribeUrl: 'x' })
   assert.equal(two.subject, 'Your 2 cases: tracking links and codes')
   assert.match(two.html, /Kings Highway Dental Laboratory/)
-  assert.match(two.html, /ABCD-1234/)
+  assert.match(two.html, /ABCD1-2345E/)
   assert.match(two.html, /On hold/)
 })
 
@@ -67,12 +77,12 @@ function fakeDb(rows) {
 const reqRow = (requestId, email, ref, extra) => ({ request_id: requestId, email, brand: 'Aim Dental', request_unsubscribe: 'R'.repeat(22), ...caseRow(ref, extra) })
 
 test('one email per request listing its new cases, then the cases are recorded and signed up', async () => {
-  const { query, calls } = fakeDb([reqRow(1, 'a@x.com', 10181), reqRow(1, 'a@x.com', 10182, { tracking_token: 'K7Q29XTM' }), reqRow(2, 'b@y.com', 10190)])
+  const { query, calls } = fakeDb([reqRow(1, 'a@x.com', 10181), reqRow(1, 'a@x.com', 10182, { tracking_token: 'K7Q2X9XTM4' }), reqRow(2, 'b@y.com', 10190)])
   const sent = []
   const out = await notifyNewCasesForRequests({ send: async (m) => sent.push(m), today: '2026-12-02', query })
   assert.deepEqual(out, { requests: 2, cases: 3, sent: 2, failed: 0 })
   assert.deepEqual(sent.map((m) => [m.to, m.subject]), [['a@x.com', 'Your 2 cases: tracking links and codes'], ['b@y.com', 'Case 10190: your tracking link and code']])
-  assert.match(sent[0].html, /K7Q2-9XTM/) // an existing code is reused
+  assert.match(sent[0].html, /K7Q2X-9XTM4/) // an existing code is reused
   const recorded = calls.filter((c) => /^INSERT INTO tracking_request_cases/.test(c.sql)).map((c) => c.params)
   assert.deepEqual(recorded, [[1, 'case-10181'], [1, 'case-10182'], [2, 'case-10190']])
   const subs = calls.filter((c) => /^\s*INSERT INTO case_status_subscriptions/.test(c.sql))
@@ -94,4 +104,12 @@ test('a failed email records nothing, so it is tried again the next day', async 
   const out = await notifyNewCasesForRequests({ send: async () => { throw new Error('quota') }, today: '2026-12-02', query })
   assert.deepEqual(out, { requests: 1, cases: 1, sent: 0, failed: 1 })
   assert.equal(calls.some((c) => /INSERT INTO tracking_request_cases|INSERT INTO case_status_subscriptions/.test(c.sql)), false)
+})
+
+test('failed code lookups are capped site-wide, then the cap clears after 10 minutes', () => {
+  const { tooManyFailedLookups, noteFailedLookup, FAILED_LOOKUP_MAX, FAILED_LOOKUP_WINDOW_MS } = require('../src/routes/trackCase').failedLookupCap
+  assert.equal(tooManyFailedLookups(), false)
+  for (let i = 0; i < FAILED_LOOKUP_MAX; i++) noteFailedLookup()
+  assert.equal(tooManyFailedLookups(), true)
+  assert.equal(tooManyFailedLookups(Date.now() + FAILED_LOOKUP_WINDOW_MS + 1000), false)
 })
