@@ -6,6 +6,7 @@ const { claimJobRun, releaseJobRun, todayEt } = require('../services/cronRuns')
 const { sendEmail } = require('../services/email')
 const { APPROVER_EMAIL } = require('../services/reportApproval')
 const { notifyCaseSubscribers, enabled: statusEmailsEnabled } = require('../services/caseStatusEmails')
+const { notifyNewCasesForRequests } = require('../services/caseTrackingRequests')
 
 // The Evident -> CRM case sync (services/evidentCaseSync.js) for the days that
 // have ended. Evident's "- AIM CRM" reports for business day D arrive on D
@@ -129,12 +130,23 @@ async function runEvidentCrmSyncJob({ source = 'cron', force = false, deps = {} 
     await release('evident-crm-sync', day)
     return 'failed'
   }
-  // Doctors' opt-in status emails, only after a real sync that fully succeeded.
+  // Doctor emails, only after a real sync that fully succeeded: first each
+  // website request's newly entered cases (tracking link and code), then
+  // status changes. Newly signed-up cases start at their current step, so
+  // they don't get a second email the same morning.
+  const notifyNew = deps.notifyNew || notifyNewCasesForRequests
   const notify = deps.notify || notifyCaseSubscribers
   const emailsOn = deps.statusEmailsEnabled ? deps.statusEmailsEnabled() : statusEmailsEnabled()
   if (apply && summaries.length && emailsOn) {
+    const sendToDoctor = deps.sendToDoctor || ((msg) => sendEmail(msg))
     try {
-      const n = await notify({ send: deps.sendToDoctor || ((msg) => sendEmail(msg)), today: day })
+      const n = await notifyNew({ send: sendToDoctor, today: day })
+      console.log('[evident-crm-sync] new-case tracking emails:', JSON.stringify(n))
+    } catch (err) {
+      console.error('[evident-crm-sync] new-case tracking emails failed:', err)
+    }
+    try {
+      const n = await notify({ send: sendToDoctor, today: day })
       console.log('[evident-crm-sync] case status emails:', JSON.stringify(n))
     } catch (err) {
       console.error('[evident-crm-sync] case status emails failed:', err)

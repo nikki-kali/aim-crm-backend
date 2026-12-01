@@ -47,9 +47,34 @@ const NOTICES = {
 // A private link stops working this many days after the case leaves the lab.
 const LINK_DAYS_AFTER_CLOSE = 60
 
+// A case's tracking code: 8 characters a doctor can type ("K7Q2-9XTM"), also
+// used in the private link. Letters that look like digits (I, L, O, U) are
+// left out, and typed ones are read as the digit they look like. 32^8 codes,
+// with lookups rate limited, so guessing one is not practical. Cases looked
+// up before 2026-12-01 may still carry an older 22-character code; those
+// links keep working.
 const crypto = require('crypto')
-const newTrackingToken = () => crypto.randomBytes(16).toString('base64url')
-const isTrackingToken = (t) => typeof t === 'string' && /^[A-Za-z0-9_-]{22}$/.test(t)
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+function newTrackingToken() {
+  const bytes = crypto.randomBytes(8)
+  let code = ''
+  for (const b of bytes) code += CODE_ALPHABET[b & 31]
+  return code
+}
+const LEGACY_TOKEN = /^[A-Za-z0-9_-]{22}$/
+const SHORT_CODE = /^[0-9A-HJKMNP-TV-Z]{8}$/
+
+// What was typed or linked -> the stored code, or null.
+function normalizeTrackingCode(input) {
+  if (typeof input !== 'string') return null
+  const t = input.trim()
+  if (LEGACY_TOKEN.test(t)) return t
+  const c = t.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1')
+  return SHORT_CODE.test(c) ? c : null
+}
+const isTrackingToken = (t) => normalizeTrackingCode(t) === t && t !== null
+// "K7Q29XTM" -> "K7Q2-9XTM" for showing; older long codes are not shown.
+const formatTrackingCode = (code) => (typeof code === 'string' && SHORT_CODE.test(code) ? `${code.slice(0, 4)}-${code.slice(4)}` : null)
 
 // "BRIAN, JUSTIN" -> "B.J." (in the order Evident lists the name). Enough for
 // an office to tell its cases apart, without showing the patient's name.
@@ -169,4 +194,6 @@ module.exports = {
   linkExpired,
   newTrackingToken,
   isTrackingToken,
+  normalizeTrackingCode,
+  formatTrackingCode,
 }

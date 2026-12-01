@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs')
 function setup(){
  const routes={},writes=[],mails=[],router={use(){},post(p,...h){routes[p]=h.at(-1)}}
- const mocks={express:{Router:()=>router,json:()=>()=>{}},cors:()=>()=>{},'../config/db':{query:async(sql,params)=>{writes.push({sql,params});return{rows:sql.startsWith('SELECT')?[]:[{id:'test-lead'}]}}},'../services/scoring':{scoreFromLead:()=>0},'../services/email':{sendEmail:async m=>mails.push(m),pickupBrand:()=>({color:'#000',footer:'AIM'})},'../middleware/rateLimiter':()=>()=>{},'./intake':{},'../services/emailVerification':{}}
+ const mocks={express:{Router:()=>router,json:()=>()=>{}},cors:()=>()=>{},'../config/db':{query:async(sql,params)=>{writes.push({sql,params});return{rows:sql.startsWith('SELECT')?[]:[{id:'test-lead'}]}}},'../services/scoring':{scoreFromLead:()=>0},'../services/email':{sendEmail:async m=>mails.push(m),pickupBrand:()=>({color:'#000',footer:'AIM'})},'../middleware/rateLimiter':()=>()=>{},'./intake':{},'../services/emailVerification':{},'../services/caseTrackingRequests':{enabled:()=>false},'../services/cronRuns':{todayEt:()=>'2026-12-01'}}
  vm.runInNewContext(fs.readFileSync(require.resolve('../src/routes/webLeads'),'utf8'),{require:id=>id==='node:crypto'?require(id):mocks[id],module:{exports:{}},process:{env:{SCANNER_SYNC_SECRET:'test-secret'}},Buffer,console})
  return{writes,mails,async call(p,body,auth=''){const res={code:200,status(c){this.code=c;return this},json(v){this.body=v;return this}};await routes[p]({body,get:()=>auth},res,e=>{throw e});return res}}
 }

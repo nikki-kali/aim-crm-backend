@@ -4,9 +4,10 @@ const db = require('../config/db')
 const rateLimiter = require('../middleware/rateLimiter')
 const { STAGES } = require('../constants/caseStages')
 const {
-  evidentRefFromInput, contactMatches, evidentTrackingView, linkExpired, newTrackingToken, isTrackingToken,
+  evidentRefFromInput, contactMatches, evidentTrackingView, linkExpired,
+  normalizeTrackingCode, formatTrackingCode,
 } = require('../services/caseTracking')
-const { CASE_FIELDS, subscribe, unsubscribe, enabled: statusEmailsEnabled } = require('../services/caseStatusEmails')
+const { CASE_FIELDS, subscribe, unsubscribe, ensureCaseTrackingCode, enabled: statusEmailsEnabled } = require('../services/caseStatusEmails')
 const { requestVerification, verifyToken } = require('../services/emailVerification')
 const { sendEmail } = require('../services/email')
 const { todayEt } = require('../services/cronRuns')
@@ -62,16 +63,7 @@ const onFile = (ev) => ({
   phones: [ev.doctor_phone, ...ev.client_phones, ev.evident_phone, ev.evident_mobile],
 })
 
-// The case's private link code, made on first use.
-async function ensureTrackingToken(ev) {
-  if (ev.tracking_token) return ev.tracking_token
-  const { rows } = await db.query(
-    `UPDATE cases SET tracking_token = COALESCE(tracking_token, $1) WHERE id = $2 RETURNING tracking_token`,
-    [newTrackingToken(), ev.id]
-  )
-  ev.tracking_token = rows[0].tracking_token
-  return ev.tracking_token
-}
+const ensureTrackingToken = (ev) => ensureCaseTrackingCode(ev)
 
 // What the page gets. `link` (the private code) only while the link is valid;
 // `canSubscribe` only when status emails are on and the case is still open.
@@ -83,7 +75,10 @@ async function publicView(ev, { giveLink }) {
   const today = todayEt()
   const view = evidentTrackingView(ev, events, today)
   const expired = linkExpired(ev, view, today)
-  if (giveLink && !expired) view.link = await ensureTrackingToken(ev)
+  if (giveLink && !expired) {
+    view.link = await ensureTrackingToken(ev)
+    view.code = formatTrackingCode(view.link)
+  }
   view.canSubscribe = !!view.link && statusEmailsEnabled() && OPEN.has(view.status)
   return view
 }
@@ -95,12 +90,12 @@ const evidentOn = () => process.env.TRACK_CASE_EVIDENT_ENABLED === 'true'
 const codeProofsTrusted = () => (process.env.EMAIL_VERIFICATION_SECRET || '').length >= 16
 
 // GET /api/track-case/link/:token, the private link the website opens from
-// ?c=<token>. Read-only: it never sends or changes anything (email scanners
-// open links).
+// ?c=<token>, and the tracking code a doctor types ("K7Q2-9XTM"). Read-only:
+// it never sends or changes anything (email scanners open links).
 router.get('/link/:token', rateLimiter({ windowMs: 10 * 60 * 1000, max: 60 }), async (req, res, next) => {
   try {
-    const { token } = req.params
-    if (!evidentOn() || !isTrackingToken(token)) return res.status(404).json({ error: LINK_MESSAGE })
+    const token = normalizeTrackingCode(req.params.token)
+    if (!evidentOn() || !token) return res.status(404).json({ error: LINK_MESSAGE })
     const ev = await loadEvidentCase('c.tracking_token = $1', token)
     if (!ev) return res.status(404).json({ error: LINK_MESSAGE })
     const view = await publicView(ev, { giveLink: true })
@@ -118,9 +113,10 @@ router.get('/link/:token', rateLimiter({ windowMs: 10 * 60 * 1000, max: 60 }), a
 // someone else's inbox up.
 router.post('/subscribe', rateLimiter({ windowMs: 10 * 60 * 1000, max: 10 }), async (req, res, next) => {
   try {
-    const { link, email, verifyToken: proof } = req.body
+    const { email, verifyToken: proof } = req.body
+    const link = normalizeTrackingCode(req.body.link)
     if (!statusEmailsEnabled() || !evidentOn()) return res.status(404).json({ error: 'Email updates are not available yet.' })
-    if (!isTrackingToken(link)) return res.status(404).json({ error: LINK_MESSAGE })
+    if (!link) return res.status(404).json({ error: LINK_MESSAGE })
     if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.length > 254) {
       return res.status(400).json({ error: 'Enter a valid email address.' })
     }

@@ -7,6 +7,8 @@ const { sendEmail, pickupRequestedEmail, pickupBrand } = require('../services/em
 const rateLimiter = require('../middleware/rateLimiter')
 const { pickupActionToken } = require('./intake')
 const { isKnownEmail, verifyToken } = require('../services/emailVerification')
+const trackingRequests = require('../services/caseTrackingRequests')
+const { todayEt } = require('../services/cronRuns')
 
 const router = express.Router()
 const BACKEND_URL = process.env.RENDER_EXTERNAL_URL || 'https://aim-crm-backend.onrender.com'
@@ -291,6 +293,18 @@ router.post(
       // or by the matching buttons in the CRM dashboard (routes/leads.js) —
       // whichever staff actually use.
       if (isPickup && email) {
+        // Case tracking: the cases this pickup brings in get emailed to the
+        // requester once they're in Evident (services/caseTrackingRequests.js).
+        let trackingNote = ''
+        if (trackingRequests.enabled()) {
+          try {
+            if (await trackingRequests.createTrackingRequest({
+              leadId: rows[0].id, kind: 'pickup', brand: leadBrand, email, phone, pickupDate, today: todayEt(),
+            })) trackingNote = trackingRequests.TRACKING_NOTE
+          } catch (err) {
+            console.error('web-leads: tracking request failed', err)
+          }
+        }
         try {
           await sendEmail({
             to: email,
@@ -303,6 +317,7 @@ router.post(
               caseCount: escapeHtml(caseCount),
               instructions: escapeHtml(instructions),
               brand: leadBrand,
+              trackingNote,
             }),
           })
         } catch (emailErr) {

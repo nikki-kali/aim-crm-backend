@@ -1,0 +1,97 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const {
+  addDays, createTrackingRequest, newCasesEmail, notifyNewCasesForRequests, TRACKING_NOTE,
+} = require('../src/services/caseTrackingRequests')
+const { evidentTrackingView } = require('../src/services/caseTracking')
+const { pickupRequestedEmail, scanReceivedEmail } = require('../src/services/email')
+
+const caseRow = (ref, extra = {}) => ({
+  id: `case-${ref}`, evident_case_number: String(ref), evident_customer_code: 'A1129', patient: 'BRIAN, JUSTIN',
+  status: 'In Production', evident_status: 'Arrived', booked_on: '2026-12-01', arrived_on: '2026-12-01',
+  ship_date: '2026-12-09', tracking_token: null, ...extra,
+})
+
+test('a request covers the request day to 7 days after (or after a later pickup date)', async () => {
+  assert.equal(addDays('2026-12-28', 7), '2027-01-04')
+  const seen = []
+  const query = async (sql, params) => { seen.push(params); return { rows: [{ id: 1 }] } }
+  await createTrackingRequest({ leadId: 'l1', kind: 'pickup', brand: 'Aim Dental', email: ' Front@X.com ', phone: '718', pickupDate: '2026-12-03', today: '2026-12-01', query })
+  assert.deepEqual(seen[0].slice(0, 7), ['l1', 'pickup', 'Aim Dental', 'front@x.com', '718', '2026-12-01', '2026-12-10'])
+  await createTrackingRequest({ leadId: 'l2', kind: 'scan', email: 'a@x.com', pickupDate: 'not a date', today: '2026-12-01', query })
+  assert.equal(seen[1][6], '2026-12-08')
+  assert.equal(await createTrackingRequest({ leadId: 'l3', kind: 'scan', email: '', today: '2026-12-01', query }), null)
+})
+
+test('the received emails mention the tracking only when asked to', () => {
+  const plain = pickupRequestedEmail({ doctorName: 'Dr. A', brand: 'Aim Dental' })
+  assert.equal(plain.includes('tracking code'), false)
+  const withNote = pickupRequestedEmail({ doctorName: 'Dr. A', brand: 'Aim Dental', trackingNote: TRACKING_NOTE })
+  assert.match(withNote, /tracking code you can enter at/)
+  const scan = scanReceivedEmail({ doctorName: 'Dr. A', fileCount: 2, trackingNote: TRACKING_NOTE })
+  assert.match(scan, /We've received your scanned case/)
+  assert.match(scan, /\(2 files\)/)
+  assert.match(scan, /tracking code you can enter at/)
+  assert.equal(/sorry|nadine/i.test(scan), false)
+})
+
+test('new-case email: each case with its link and typed code; no patient name', () => {
+  const cases = [caseRow(10181), caseRow(10182, { evident_status: 'Held' })].map((r, i) => ({
+    view: evidentTrackingView(r, [], '2026-12-02'), code: ['K7Q29XTM', 'ABCD1234'][i],
+  }))
+  const one = newCasesEmail({ brand: 'Aim Dental', cases: cases.slice(0, 1), unsubscribeUrl: 'https://aimdentallab.com/track-case?c=K7Q29XTM&u=R' })
+  assert.equal(one.subject, 'Case 10181: your tracking link and code')
+  assert.match(one.html, /K7Q2-9XTM/)
+  assert.match(one.html, /track-case\?c=K7Q29XTM"/)
+  assert.match(one.html, /December 9, 2026/)
+  assert.match(one.html, /Stop these emails/)
+  assert.equal(one.html.includes('BRIAN'), false)
+  const two = newCasesEmail({ brand: 'Kings Highway', cases, unsubscribeUrl: 'x' })
+  assert.equal(two.subject, 'Your 2 cases: tracking links and codes')
+  assert.match(two.html, /Kings Highway Dental Laboratory/)
+  assert.match(two.html, /ABCD-1234/)
+  assert.match(two.html, /On hold/)
+})
+
+function fakeDb(rows) {
+  const calls = []
+  const query = async (sql, params) => {
+    calls.push({ sql, params })
+    if (/FROM tracking_requests r/.test(sql)) return { rows }
+    if (/^UPDATE cases SET tracking_token/.test(sql)) return { rows: [{ tracking_token: `CODE${params[1].slice(-4)}` }] }
+    return { rows: [], rowCount: 1 }
+  }
+  return { query, calls }
+}
+
+const reqRow = (requestId, email, ref, extra) => ({ request_id: requestId, email, brand: 'Aim Dental', request_unsubscribe: 'R'.repeat(22), ...caseRow(ref, extra) })
+
+test('one email per request listing its new cases, then the cases are recorded and signed up', async () => {
+  const { query, calls } = fakeDb([reqRow(1, 'a@x.com', 10181), reqRow(1, 'a@x.com', 10182, { tracking_token: 'K7Q29XTM' }), reqRow(2, 'b@y.com', 10190)])
+  const sent = []
+  const out = await notifyNewCasesForRequests({ send: async (m) => sent.push(m), today: '2026-12-02', query })
+  assert.deepEqual(out, { requests: 2, cases: 3, sent: 2, failed: 0 })
+  assert.deepEqual(sent.map((m) => [m.to, m.subject]), [['a@x.com', 'Your 2 cases: tracking links and codes'], ['b@y.com', 'Case 10190: your tracking link and code']])
+  assert.match(sent[0].html, /K7Q2-9XTM/) // an existing code is reused
+  const recorded = calls.filter((c) => /^INSERT INTO tracking_request_cases/.test(c.sql)).map((c) => c.params)
+  assert.deepEqual(recorded, [[1, 'case-10181'], [1, 'case-10182'], [2, 'case-10190']])
+  const subs = calls.filter((c) => /^\s*INSERT INTO case_status_subscriptions/.test(c.sql))
+  assert.equal(subs.length, 3)
+  assert.deepEqual([subs[0].params[1], subs[0].params[3], subs[0].params[4]], ['a@x.com', 'In Production', 1])
+  assert.match(subs[0].sql, /ON CONFLICT \(case_id, email\) DO NOTHING/) // someone who stopped stays stopped
+})
+
+test('two requests from one address in the same week: each case is emailed once', async () => {
+  const { query } = fakeDb([reqRow(1, 'a@x.com', 10181), reqRow(3, 'a@x.com', 10181), reqRow(3, 'a@x.com', 10185)])
+  const sent = []
+  const out = await notifyNewCasesForRequests({ send: async (m) => sent.push(m), today: '2026-12-02', query })
+  assert.equal(out.cases, 2)
+  assert.deepEqual(sent.map((m) => m.subject), ['Case 10181: your tracking link and code', 'Case 10185: your tracking link and code'])
+})
+
+test('a failed email records nothing, so it is tried again the next day', async () => {
+  const { query, calls } = fakeDb([reqRow(1, 'a@x.com', 10181)])
+  const out = await notifyNewCasesForRequests({ send: async () => { throw new Error('quota') }, today: '2026-12-02', query })
+  assert.deepEqual(out, { requests: 1, cases: 1, sent: 0, failed: 1 })
+  assert.equal(calls.some((c) => /INSERT INTO tracking_request_cases|INSERT INTO case_status_subscriptions/.test(c.sql)), false)
+})

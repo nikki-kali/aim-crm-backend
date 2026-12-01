@@ -1197,7 +1197,7 @@ function pickupCustomerWrapper(title, bodyHtml, brand) {
 // instead) — this is the one place they're available structured. `brand`
 // isn't on the lead row yet at this call site (webLeads.js calls this
 // before/alongside the insert), so it's passed through explicitly.
-function pickupRequestedEmail({ doctorName, pickupAddress, pickupDate, pickupWindow, caseCount, instructions, brand }) {
+function pickupRequestedEmail({ doctorName, pickupAddress, pickupDate, pickupWindow, caseCount, instructions, brand, trackingNote = '' }) {
   const b = pickupBrand(brand)
   const rows = [
     ['Pickup address', pickupAddress],
@@ -1221,11 +1221,26 @@ function pickupRequestedEmail({ doctorName, pickupAddress, pickupDate, pickupWin
       We've got your request and our team will have it confirmed shortly — you'll get another
       email once a courier is dispatched to collect your case.
     </p>
-    <table style="width:100%;border-collapse:collapse;font-size:14px">${rowsHtml}</table>
+    <table style="width:100%;border-collapse:collapse;font-size:14px">${rowsHtml}</table>${trackingNote}
     <p style="color:#374151;font-size:14px;line-height:1.6;margin-top:20px">
       Questions or need to make a change? Call us at <strong>${b.phone}</strong>.
     </p>
   `, brand)
+}
+
+// Sent to the doctor when a scanned case comes in through the website
+// (routes/scanSubmission.js), only while case tracking emails are on.
+function scanReceivedEmail({ doctorName, fileCount, trackingNote = '' }) {
+  const b = pickupBrand('Aim Dental')
+  return pickupCustomerWrapper("We've received your scanned case", `
+    <p style="color:#374151;font-size:14px;line-height:1.6;margin:0">
+      Hi ${doctorName || 'there'}, thanks for sending your scanned case to ${b.name}.
+      We've got it${fileCount ? ` (${fileCount} file${fileCount === 1 ? '' : 's'})` : ''} and our digital team will review it shortly.
+    </p>${trackingNote}
+    <p style="color:#374151;font-size:14px;line-height:1.6;margin-top:20px">
+      Questions? Call us at <strong>${b.phone}</strong>.
+    </p>
+  `, 'Aim Dental')
 }
 
 // Stage 2 — sent when staff mark the pickup as dispatched (leads.js
@@ -1359,6 +1374,7 @@ module.exports = {
   PUSH_QUOTES,
   unassignedLeadsReportEmail,
   pickupRequestedEmail,
+  scanReceivedEmail,
   pickupDispatchedEmail,
   pickupReceivedEmail,
   pickupBrand,

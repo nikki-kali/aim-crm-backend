@@ -2,6 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
   patientInitials, evidentTrackingView, stateKey, linkExpired, newTrackingToken, isTrackingToken,
+  normalizeTrackingCode, formatTrackingCode,
 } = require('../src/services/caseTracking')
 const { statusEmail, subjectFor, notifyCaseSubscribers, subscribe, unsubscribe } = require('../src/services/caseStatusEmails')
 const { runEvidentCrmSyncJob } = require('../src/jobs/evidentCrmSync')
@@ -34,11 +35,17 @@ test('state key changes on a new step and on hold', () => {
   assert.equal(stateKey(evidentTrackingView({ ...base, evident_status: 'Held' }, [], '2026-11-28')), 'In Production|hold')
 })
 
-test('tracking codes are random 22-character codes', () => {
+test('tracking codes: 8 typeable characters, read the way people type them', () => {
   const a = newTrackingToken()
+  assert.match(a, /^[0-9A-HJKMNP-TV-Z]{8}$/)
   assert.equal(isTrackingToken(a), true)
   assert.notEqual(a, newTrackingToken())
-  for (const bad of ['10060', '', null, 'x'.repeat(23), 'AAAAAAAAAAAAAAAAAAAAA!']) assert.equal(isTrackingToken(bad), false)
+  assert.equal(formatTrackingCode('K7Q29XTM'), 'K7Q2-9XTM')
+  for (const typed of ['K7Q2-9XTM', ' k7q2 9xtm ', 'k7q29xtm']) assert.equal(normalizeTrackingCode(typed), 'K7Q29XTM', typed)
+  assert.equal(normalizeTrackingCode('O1IL-0000'), '01110000') // O reads as 0, I and L as 1
+  assert.equal(normalizeTrackingCode('AAAAAAAAAAAAAAAAAAAAAA'), 'AAAAAAAAAAAAAAAAAAAAAA') // older long links still work
+  for (const bad of ['10060', '', null, 'K7Q2-9XT', 'K7Q2-9XTMM', 'K7Q2-9XU!', 'x'.repeat(23)]) assert.equal(normalizeTrackingCode(bad), null, String(bad))
+  assert.equal(formatTrackingCode('AAAAAAAAAAAAAAAAAAAAAA'), null)
 })
 
 test('a closed case link works for 60 days after shipping; open cases never expire', () => {
@@ -125,6 +132,29 @@ test('unsubscribe ignores malformed codes', async () => {
   assert.equal(await unsubscribe('U'.repeat(22), async () => ({ rowCount: 1 })), true)
 })
 
+test('a request\'s stop link stops the request and every case email it started', async () => {
+  const calls = []
+  const query = async (sql, params) => {
+    calls.push({ sql, params })
+    if (/^UPDATE case_status_subscriptions SET unsubscribed_at = COALESCE\(unsubscribed_at, NOW\(\)\) WHERE unsubscribe_token/.test(sql)) return { rowCount: 0, rows: [] }
+    if (/^UPDATE tracking_requests/.test(sql)) return { rowCount: 1, rows: [{ id: 7 }] }
+    return { rowCount: 3, rows: [] }
+  }
+  assert.equal(await unsubscribe('R'.repeat(22), query), true)
+  assert.deepEqual(calls.at(-1).params, [7])
+  assert.match(calls.at(-1).sql, /WHERE request_id = \$1/)
+  const none = async (sql) => ({ rowCount: 0, rows: [] })
+  assert.equal(await unsubscribe('Z'.repeat(22), none), false)
+})
+
+test('status emails show the tracking code and say where the request came from', () => {
+  const v = evidentTrackingView(base, [], '2026-11-28')
+  const { html } = statusEmail({ view: v, token: 'K7Q29XTM', unsubscribeToken: 'B'.repeat(22), customerCode: 'A1129', fromRequest: true })
+  assert.match(html, /Tracking code: <strong[^>]*>K7Q2-9XTM</)
+  assert.match(html, /track-case\?c=K7Q29XTM"/)
+  assert.match(html, /You sent us this case through our website/)
+})
+
 test('the sync job emails doctors only after a real, successful sync with emails on', async () => {
   process.env.EVIDENT_CRM_SYNC_ENABLED = 'true'
   const run = async (apply, emailsOn, syncFails = false) => {
@@ -137,13 +167,14 @@ test('the sync job emails doctors only after a real, successful sync with emails
         appliedDates: async () => new Set(['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30']),
         sync: async (date) => { if (syncFails) throw new Error('x'); return { date, reportsFound: {}, statusChanges: {}, closures: [], skipped: [], invoiceRows: 0, invoiceTotal: null, newCases: 0, problems: [] } },
         claim: async () => true, release: async () => {}, send: async () => {},
+        notifyNew: async () => { notified += 10; return {} },
         notify: async () => { notified++; return {} },
         statusEmailsEnabled: () => emailsOn,
       },
     })
     return notified
   }
-  assert.equal(await run(true, true), 1)
+  assert.equal(await run(true, true), 11) // new-case emails and status emails both ran
   assert.equal(await run(false, true), 0)
   assert.equal(await run(true, false), 0)
   assert.equal(await run(true, true, true), 0)

@@ -4,7 +4,9 @@ const multer = require('multer')
 const path = require('path')
 const db = require('../config/db')
 const { scoreFromLead } = require('../services/scoring')
-const { sendEmail } = require('../services/email')
+const { sendEmail, scanReceivedEmail } = require('../services/email')
+const trackingRequests = require('../services/caseTrackingRequests')
+const { todayEt } = require('../services/cronRuns')
 const rateLimiter = require('../middleware/rateLimiter')
 const { isKnownEmail, verifyToken } = require('../services/emailVerification')
 
@@ -174,6 +176,28 @@ router.post(
         })
       } catch (emailErr) {
         console.error('scan-submission: email notification failed', emailErr)
+      }
+
+      // Confirmation to the doctor, with case tracking: the case gets emailed
+      // to them once it's in Evident (services/caseTrackingRequests.js). Only
+      // while case tracking emails are on; best-effort like the email above.
+      if (trackingRequests.enabled()) {
+        try {
+          const made = await trackingRequests.createTrackingRequest({
+            leadId: rows[0].id, kind: 'scan', brand: 'Aim Dental', email, phone, today: todayEt(),
+          })
+          await sendEmail({
+            to: email,
+            subject: 'AIM Dental Laboratory — scanned case received',
+            html: scanReceivedEmail({
+              doctorName: escapeHtml(name.trim()),
+              fileCount: files.length,
+              trackingNote: made ? trackingRequests.TRACKING_NOTE : '',
+            }),
+          })
+        } catch (err) {
+          console.error('scan-submission: doctor confirmation failed', err)
+        }
       }
 
       res.json({ success: true, id: rows[0].id })
