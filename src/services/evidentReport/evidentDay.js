@@ -123,6 +123,23 @@ function parseNewDoctors(html, runDate) {
   return { current, previous }
 }
 
+// Frederick Zareh's new doctors (his goal is new doctors only: user request,
+// 2026-12-03). From a "New Doctors - Frederick" email, read like James's and
+// William's, when Evident sends one. Without it, "YTD Booked Cases - Nadine"
+// still settles a zero: that report has a column per salesperson with a
+// booking this year, so no Zareh column means no case booked under him yet,
+// so no new doctor (previous month too, unless it was last year). Anything
+// else is null (unknown, shown as a dash). { current, previous, source }.
+function fredNewDoctorsFrom(day, runDate) {
+  const report = pickEmail(day, /^New Doctors\s*-\s*(Fred|Zare)/i)
+  const parsed = report ? parseNewDoctors(report.html, runDate) : null
+  if (parsed) return { ...parsed, source: 'report' }
+  const ytd = pickEmail(day, /^YTD Booked Cases\s*-\s*Nadine/i)
+  const table = ytd ? parseTable(ytd.html || '') : null
+  if (!table || !findCol(table.headers, 'Sales Value (Total)') || findCol(table.headers, 'Zare')) return null
+  return { current: [], previous: runDate.slice(5, 7) === '01' ? null : [], source: 'noBookings' }
+}
+
 // One row per customer for the dashboard's "Today's Booked Cases" table, from
 // the Daily Booking Report's per-case rows (code, name and value only).
 function dailyCustomersFrom(html) {
@@ -292,6 +309,7 @@ function buildEvidentDay(messages, runDate, arrivalsMessages = []) {
     lastMonth,
     newDoctors: nj && nw ? { james: nj.current, william: nw.current } : null,
     newDoctorsPrevMonth: nj && nw ? { james: nj.previous, william: nw.previous } : null,
+    fredNewDoctors: fredNewDoctorsFrom(day, runDate),
   }
   const arrivals = arrivalsFor(arrivalsMessages, runDate)
   if (arrivals) {
@@ -305,4 +323,4 @@ function buildEvidentDay(messages, runDate, arrivalsMessages = []) {
   return { totals, extras }
 }
 
-module.exports = { ARRIVALS_SUBJECT, isoFromCell, parseArrivalsByDay, arrivalsFor, NEW_DOCTOR_COUNTED_FROM, doctorDisplayName, buildEvidentDay, parseLastMonthVsMtd, parseNewDoctors, dailyCustomersFrom, monthIndexFromCell }
+module.exports = { ARRIVALS_SUBJECT, isoFromCell, parseArrivalsByDay, arrivalsFor, NEW_DOCTOR_COUNTED_FROM, doctorDisplayName, buildEvidentDay, parseLastMonthVsMtd, parseNewDoctors, fredNewDoctorsFrom, dailyCustomersFrom, monthIndexFromCell }

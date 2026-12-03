@@ -7,6 +7,7 @@ const {
   lastBusinessDayEasternDateString,
   eviSmartNewDoctorsForRep,
   evidentMtdForRep,
+  frederickNewDoctors,
 } = require('./salesRepDailyReport')
 const { PUSH_QUOTES } = require('./email')
 const { buildTeamProgressChartUrl } = require('./evidentReport/chart')
@@ -53,6 +54,37 @@ function newDoctorsSinceLastPost(list, dateStr) {
   return (list || []).filter((d) => d.firstCaseIso > after && d.firstCaseIso <= dateStr)
 }
 
+// Frederick Zareh, sales rep since 2026-11-23: his goal is new doctors only,
+// 2 a week and 8 a month (user request, 2026-12-03; no sales target). He gets
+// a doctors-only card and stays out of the sales pace, the team totals and
+// the chart.
+const FREDERICK_GOALS = { firstName: 'Frederick', weekTarget: 2, monthTarget: 8 }
+
+const mondayOf = (iso) => {
+  const d = new Date(`${iso}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
+  return d.toISOString().slice(0, 10)
+}
+
+// found = { current, previous } (this and last month's new doctors) or null.
+// A count that can't be known is null, shown as a dash, never 0. The week is
+// Monday to the report day; a week that began last month needs last month's
+// list too.
+function doctorsOnlyRep(found, dateStr, goals = FREDERICK_GOALS) {
+  const current = found && Array.isArray(found.current) ? found.current : null
+  const previous = found && Array.isArray(found.previous) ? found.previous : null
+  const monday = mondayOf(dateStr)
+  const pool = current && (monday.slice(0, 7) === dateStr.slice(0, 7) ? current : previous ? [...previous, ...current] : null)
+  const all = [...(previous || []), ...(current || [])]
+  return {
+    ...goals,
+    monthCur: current ? current.length : null,
+    weekCur: pool ? pool.filter((d) => d.firstCaseIso >= monday && d.firstCaseIso <= dateStr).length : null,
+    newDoctorNames: (current || []).map((d) => d.name),
+    signedSinceLastPost: newDoctorsSinceLastPost(all, dateStr).map((d) => d.name),
+  }
+}
+
 // Weekdays in dateStr's month up to and including dateStr.
 function businessDaysElapsed(dateStr) {
   let count = 0
@@ -80,13 +112,19 @@ const joinNames = (names) => (names.length <= 1 ? names.join('') : `${names.slic
 // signed since the last post, "good work" for a rep on pace for the monthly
 // sales goal, and one neutral team-wide nudge when anyone is behind pace.
 // The nudge never names a rep, so no one is singled out negatively.
-function buildCaption({ reps, dateStr, monthName }) {
+// Doctors-only reps (Frederick) get the same congratulations, and "great
+// work" once this week's new-doctor goal is met; they never count toward the
+// sales nudge.
+function buildCaption({ reps, doctorReps = [], dateStr, monthName }) {
   const lines = ['*Good morning, team!*', '']
-  for (const r of reps) {
+  for (const r of [...reps, ...doctorReps]) {
     if (r.signedSinceLastPost && r.signedSinceLastPost.length) lines.push(`Congratulations, ${r.firstName}, on bringing in ${joinNames(r.signedSinceLastPost)}!`)
   }
   const onPace = reps.filter((r) => isOnPace(r, dateStr))
   for (const r of onPace) lines.push(`Great work, ${r.firstName}: you're on track for your ${monthName} sales goal. Keep it going!`)
+  for (const r of doctorReps) {
+    if (r.weekCur !== null && r.weekCur !== undefined && r.weekCur >= r.weekTarget) lines.push(`Great work, ${r.firstName}: you've reached this week's new doctor goal. Keep it going!`)
+  }
   if (onPace.length < reps.length) {
     lines.push("Some of our numbers are moving slower than we'd like. Let's use today to follow up with our doctors and get more cases booked.")
   } else {
@@ -133,6 +171,7 @@ async function buildWhatsappDailyPost(dateStr = lastBusinessDayEasternDateString
     })
   }
   if (reps.length === 0) return null
+  const doctorReps = [doctorsOnlyRep(await frederickNewDoctors(dateStr), dateStr)]
 
   const team = reps.reduce((t, r) => ({
     salesCur: t.salesCur === null || r.salesCur === null ? null : t.salesCur + r.salesCur, salesTarget: t.salesTarget + r.salesTarget,
@@ -141,7 +180,7 @@ async function buildWhatsappDailyPost(dateStr = lastBusinessDayEasternDateString
   }), { salesCur: 0, bookedCur: 0, salesTarget: 0, docsCur: 0, docsTarget: 0 })
 
   const monthName = new Date(`${dateStr}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })
-  const caption = buildCaption({ reps, dateStr, monthName })
+  const caption = buildCaption({ reps, doctorReps, dateStr, monthName })
 
   const rowFor = (label, salesCur, salesTarget, docsCur, docsTarget) => ({
     label, salesPct: pctOf(salesCur, salesTarget), doctorsPct: pctOf(docsCur, docsTarget),
@@ -151,7 +190,7 @@ async function buildWhatsappDailyPost(dateStr = lastBusinessDayEasternDateString
     ...reps.map((r) => rowFor(r.firstName, r.salesCur, r.salesTarget, r.docsCur, r.docsTarget)),
   ], `${monthName} progress toward goals`)
 
-  return { caption, chartUrl, team, reps, dateStr }
+  return { caption, chartUrl, team, reps, doctorReps, dateStr }
 }
 
 const esc = (str) => String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -194,6 +233,19 @@ function buildWhatsappImageHtml(post, message) {
       ${metric('New doctors', String(r.docsCur), `of ${r.docsTarget}`, `${pctOf(r.docsCur, r.docsTarget)}%`, pctOf(r.docsCur, r.docsTarget))}
       ${newDoctorNames(r)}
     </div>`
+  // Doctors-only rep (Frederick): full width under the two rep cards, this
+  // month's and this week's new doctors side by side, then the names.
+  const count = (n) => (n === null || n === undefined ? '—' : String(n))
+  const doctorsCard = (r) => `
+    <div style="${glass};margin-top:16px;border-radius:26px;padding:22px 22px 24px">
+      <div style="font:600 17px 'Manrope',sans-serif;color:#fff;letter-spacing:.01em">${esc(r.firstName)}</div>
+      <div style="margin-top:10px;height:1px;background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0))"></div>
+      <div style="display:flex;gap:24px">
+        <div style="flex:1;margin-top:14px">${eyebrow('This month', .6)}${metric('New doctors', count(r.monthCur), `of ${r.monthTarget}`, pctText(r.monthCur, r.monthTarget), pctOf(r.monthCur, r.monthTarget))}</div>
+        <div style="flex:1;margin-top:14px">${eyebrow('This week', .6)}${metric('New doctors', count(r.weekCur), `of ${r.weekTarget}`, pctText(r.weekCur, r.weekTarget), pctOf(r.weekCur, r.weekTarget))}</div>
+      </div>
+      ${newDoctorNames(r)}
+    </div>`
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head><body style="margin:0;background:#0b3a4c;font-family:'Manrope',sans-serif">
@@ -206,9 +258,10 @@ function buildWhatsappImageHtml(post, message) {
     <div style="margin-top:8px;font:300 32px/1.1 'Manrope',sans-serif;color:#fff;letter-spacing:-.02em">Sales Team Progress</div>
     <div style="margin-top:6px;font:400 12px 'Manrope',sans-serif;color:rgba(255,255,255,.8)">${dateLabel}</div>
     <div style="display:flex;gap:16px;margin-top:18px;align-items:stretch">${post.reps.map(card).join('')}</div>
+    ${(post.doctorReps || []).map(doctorsCard).join('')}
     <div style="${glass};margin-top:16px;border-radius:22px;padding:15px 24px;text-align:center;font:400 14px/1.45 'Manrope',sans-serif;color:#fff;letter-spacing:.005em">${esc(message)}</div>
   </div>
 </div></body></html>`
 }
 
-module.exports = { buildWhatsappDailyPost, buildWhatsappImageHtml, pickDailyMessage, buildCaption, isOnPace, newDoctorsSinceLastPost }
+module.exports = { buildWhatsappDailyPost, buildWhatsappImageHtml, pickDailyMessage, buildCaption, isOnPace, newDoctorsSinceLastPost, doctorsOnlyRep, FREDERICK_GOALS }

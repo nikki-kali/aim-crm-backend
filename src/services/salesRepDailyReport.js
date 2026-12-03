@@ -325,6 +325,18 @@ async function eviSmartNewDoctorsForRep(repEmail, dateStr) {
   }
 }
 
+// Frederick Zareh's new doctors for the day's report ({ current, previous,
+// source } from evidentDay's fredNewDoctorsFrom), or null when unknown.
+async function frederickNewDoctors(dateStr) {
+  try {
+    const { extras } = await eviSmartDayFor(dateStr)
+    return (extras && extras.fredNewDoctors) || null
+  } catch (err) {
+    console.error('[sales-rep-daily-report] Frederick new doctors lookup failed:', err.message)
+    return null
+  }
+}
+
 async function computeMonthlyDoctorsGoal(repEmail, dateStr) {
   return withEviSmartNewDoctors(await computeMonthlyDoctorsGoalFromCrm(repEmail, dateStr), repEmail, dateStr)
 }
@@ -842,6 +854,7 @@ module.exports = {
   acceptBookedByRep,
   eviSmartNewDoctorNamesForRep,
   eviSmartNewDoctorsForRep,
+  frederickNewDoctors,
   eviSmartReportAvailable,
   pickMtdSource,
   summarizeBilledRows,

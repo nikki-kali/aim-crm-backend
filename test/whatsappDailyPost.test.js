@@ -13,7 +13,9 @@ salesRepDailyReport.eviSmartNewDoctorsForRep = async (...args) => {
   const names = await namesStub(...args)
   return names && names.map((name) => ({ name, firstCaseIso: '2026-10-01' }))
 }
-const { buildWhatsappDailyPost, buildWhatsappImageHtml, pickDailyMessage, buildCaption, isOnPace, newDoctorsSinceLastPost } = require('../src/services/whatsappDailyPost')
+let fredStub = async () => null
+salesRepDailyReport.frederickNewDoctors = (...args) => fredStub(...args)
+const { buildWhatsappDailyPost, buildWhatsappImageHtml, pickDailyMessage, buildCaption, isOnPace, newDoctorsSinceLastPost, doctorsOnlyRep } = require('../src/services/whatsappDailyPost')
 
 test('the image and caption have no "acquired this week" section either', async () => {
   const post = await buildWhatsappDailyPost('2026-10-02', 2)
@@ -194,4 +196,56 @@ test('new since last post: the report day, plus a weekend before a Monday, but n
   assert.deepEqual(newDoctorsSinceLastPost(list, '2026-11-02').map((d) => d.name), ['Sat', 'Mon'])
   assert.deepEqual(newDoctorsSinceLastPost(list, '2026-10-30').map((d) => d.name), ['Fri'])
   assert.deepEqual(newDoctorsSinceLastPost(null, '2026-11-02'), [])
+})
+
+// Frederick Zareh: new doctors only, 2 a week and 8 a month (2026-12-03).
+const doc = (name, firstCaseIso) => ({ name, firstCaseIso })
+
+test('Frederick: month and week counts, the week starting Monday and reaching into last month', () => {
+  // Thu 3 Dec 2026: the week began Mon 30 Nov.
+  const f = doctorsOnlyRep({ current: [doc('Dr. A', '2026-12-01'), doc('Dr. B', '2026-12-03')], previous: [doc('Dr. C', '2026-11-30'), doc('Dr. D', '2026-11-27')] }, '2026-12-03')
+  assert.equal(f.firstName, 'Frederick')
+  assert.deepEqual([f.monthCur, f.monthTarget, f.weekCur, f.weekTarget], [2, 8, 3, 2])
+  assert.deepEqual(f.newDoctorNames, ['Dr. A', 'Dr. B'])
+  assert.deepEqual(f.signedSinceLastPost, ['Dr. B'])
+})
+
+test('Frederick: unknown counts stay unknown (a dash), never 0', () => {
+  const none = doctorsOnlyRep(null, '2026-12-03')
+  assert.equal(none.monthCur, null)
+  assert.equal(none.weekCur, null)
+  // A week that began last month cannot be counted without last month's list.
+  const noPrev = doctorsOnlyRep({ current: [], previous: null }, '2026-12-03')
+  assert.deepEqual([noPrev.monthCur, noPrev.weekCur], [0, null])
+  const html = buildWhatsappImageHtml({ dateStr: '2026-12-03', reps: [], doctorReps: [none] }, 'msg')
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  assert.match(text, /Frederick/)
+  assert.match(text, /New doctors — — of 8/)
+  assert.match(text, /New doctors — — of 2/)
+  assert.doesNotMatch(html, /NaN|undefined|null/)
+})
+
+test('Frederick: his card shows on the image under the two reps, and he is not in the sales team totals', async () => {
+  fredStub = async () => ({ current: [doc('Smile Dental', '2026-12-02')], previous: [], source: 'report' })
+  try {
+    const post = await buildWhatsappDailyPost('2026-12-03', 3)
+    assert.equal(post.doctorReps.length, 1)
+    assert.ok(post.reps.every((r) => r.firstName !== 'Frederick'))
+    const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    assert.match(text, /Frederick This month New doctors 13% 1 of 8 This week New doctors 50% 1 of 2 Smile Dental/)
+    assert.ok(text.indexOf('William') < text.indexOf('Frederick'))
+  } finally {
+    fredStub = async () => null
+  }
+})
+
+test('caption: congratulates Frederick, praises a met weekly goal, and he never triggers the sales nudge', () => {
+  const fred = { firstName: 'Frederick', weekTarget: 2, monthTarget: 8, weekCur: 2, monthCur: 2, signedSinceLastPost: ['Smile Dental'] }
+  const c = buildCaption({ reps: [rep({ firstName: 'William', salesCur: 15000 })], doctorReps: [fred], dateStr: '2026-11-16', monthName: 'November' })
+  assert.match(c, /Congratulations, Frederick, on bringing in Smile Dental!/)
+  assert.match(c, /Great work, Frederick: you've reached this week's new doctor goal/)
+  assert.doesNotMatch(c, /slower/)
+  assert.doesNotMatch(c, /\d/)
+  const c2 = buildCaption({ reps: [], doctorReps: [{ ...fred, weekCur: 1, signedSinceLastPost: [] }], dateStr: '2026-11-16', monthName: 'November' })
+  assert.doesNotMatch(c2, /Frederick/)
 })
