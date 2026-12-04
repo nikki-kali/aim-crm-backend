@@ -19,6 +19,7 @@ const contentApprovalRequest = require('../services/contentApproval/requestEmail
 const winbackApproval = require('../services/winbackApproval')
 const weeklyUpdate = require('../services/weeklyUpdate')
 const { getCompanyTotalRevenue } = require('../services/clientRevenue')
+const { claimJobRun, releaseJobRun, todayEt } = require('../services/cronRuns')
 const { resolveViewableRepId, fetchRepQ4Progress } = require('../services/repProgress')
 
 const router = express.Router()
@@ -501,6 +502,29 @@ router.post('/evident-report/send', auth, requireAdmin, async (req, res, next) =
   try {
     const result = await runEvidentReport()
     res.json({ success: true, subject: result.subject, missing: result.aggregate.missing })
+  } catch (err) { next(err) }
+})
+
+// POST /api/reports/evident-report/resend — admin-only. A corrected copy of
+// today's Leadership Dashboard to the same recipients, with "Updated: " in
+// front of the subject, after the day's report already went out (user,
+// 2026-12-04, when the morning's report was sent before a fix was deployed).
+// Once per day: a second call is refused. Nothing is logged, so the first
+// send stays the day's figures of record. Answers 202 right away and sends
+// in the background (the build takes minutes); media@ is bcc'd as always.
+router.post('/evident-report/resend', auth, requireAdmin, async (req, res, next) => {
+  try {
+    const day = todayEt()
+    if (!(await claimJobRun('evident-report-resend', day, 'admin'))) {
+      return res.status(409).json({ error: `A corrected dashboard was already re-sent today (${day}).` })
+    }
+    res.status(202).json({ accepted: true, message: 'Building and sending the corrected dashboard now; it takes a few minutes.' })
+    runEvidentReport({ resend: true })
+      .then((r) => console.log(`[reports] corrected dashboard re-sent: ${r.subject}`))
+      .catch(async (err) => {
+        console.error('[reports] corrected dashboard re-send failed:', err)
+        await releaseJobRun('evident-report-resend', day)
+      })
   } catch (err) { next(err) }
 })
 

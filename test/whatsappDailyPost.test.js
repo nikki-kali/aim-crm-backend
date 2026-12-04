@@ -220,18 +220,18 @@ test('Frederick: unknown counts stay unknown (a dash), never 0', () => {
   const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
   assert.match(text, /Frederick/)
   assert.match(text, /New doctors — — of 8/)
-  assert.match(text, /New doctors — — of 2/)
+  assert.match(text, /This week — of 2 Week goal —/)
   assert.doesNotMatch(html, /NaN|undefined|null/)
 })
 
-test('Frederick: his card shows on the image under the two reps, and he is not in the sales team totals', async () => {
+test('Frederick: his card shows on the image next to William\'s, and he is not in the sales team totals', async () => {
   fredStub = async () => ({ current: [doc('Smile Dental', '2026-12-02')], previous: [], source: 'report' })
   try {
     const post = await buildWhatsappDailyPost('2026-12-03', 3)
     assert.equal(post.doctorReps.length, 1)
     assert.ok(post.reps.every((r) => r.firstName !== 'Frederick'))
     const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
-    assert.match(text, /Frederick This month New doctors 13% 1 of 8 This week New doctors 50% 1 of 2 Smile Dental/)
+    assert.match(text, /Frederick This month New doctors 13% 1 of 8 This week 1 of 2 Week goal 50% Smile Dental/)
     assert.ok(text.indexOf('William') < text.indexOf('Frederick'))
   } finally {
     fredStub = async () => null

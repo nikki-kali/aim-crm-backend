@@ -206,7 +206,12 @@ async function applyLabTotals(aggregate, evidentMessages, runDate) {
   }
 }
 
-async function runEvidentReport({ requireEviSmart = false } = {}) {
+// `resend: true` is the admin-only corrected re-send (POST
+// /api/reports/evident-report/resend, user 2026-12-04): it skips the
+// same-day duplicate check, puts "Updated: " in front of the subject, and
+// writes nothing (no log row, no Booked & WIP table), so the day's first
+// send stays the one the day-over-day figures compare against.
+async function runEvidentReport({ requireEviSmart = false, resend = false } = {}) {
   const runDate = lastBusinessDayEasternDateString()
 
   // Pre-flight duplicate check, before fetching Gmail or sending anything.
@@ -217,7 +222,7 @@ async function runEvidentReport({ requireEviSmart = false } = {}) {
   // duplicate send itself is prevented, not just the duplicate DB row.
   console.log('[evident-report] reading history log...')
   const historyRows = await getHistory()
-  if (historyRows.some((r) => r.date === runDate)) {
+  if (!resend && historyRows.some((r) => r.date === runDate)) {
     throw Object.assign(new Error(`[evident-report] a report for ${runDate} was already sent today — refusing to send a duplicate`), { code: 'ALREADY_SENT' })
   }
 
@@ -264,7 +269,9 @@ async function runEvidentReport({ requireEviSmart = false } = {}) {
   }
 
   const repGoals = applyEviSmartNewDoctors(applyEvidentMtdToGoals(await fetchRepGoalsWithProgress(runDate), aggregate.companyMtdBilledByRep), eviDay.extras)
-  const { subject, html, sheetRow } = buildCombinedLeadershipEmail(aggregate, historyRows, repGoals, {})
+  const built = buildCombinedLeadershipEmail(aggregate, historyRows, repGoals, {})
+  const { html, sheetRow } = built
+  const subject = resend ? `Updated: ${built.subject}` : built.subject
 
   // One combined email (leadership request, 2026-09-23 — supersedes Ben
   // Silberstein's 2026-09-19 "must be 3 distinct emails" instruction;
@@ -278,6 +285,11 @@ async function runEvidentReport({ requireEviSmart = false } = {}) {
     subject,
     html,
   })
+
+  if (resend) {
+    console.log('[evident-report] corrected re-send done (nothing logged).')
+    return { aggregate, subject }
+  }
 
   // Total Booked Cases + Total WIP table for BOOKED_WIP_SUMMARY_TO (user,
   // 2026-12-01). Same figures as the dashboard just sent; never throws.
