@@ -211,8 +211,7 @@ async function applyLabTotals(aggregate, evidentMessages, runDate) {
 // same-day duplicate check, puts "Updated: " in front of the subject, and
 // writes nothing (no log row, no Booked & WIP table), so the day's first
 // send stays the one the day-over-day figures compare against.
-async function runEvidentReport({ requireEviSmart = false, resend = false } = {}) {
-  const runDate = lastBusinessDayEasternDateString()
+async function runEvidentReport({ requireEviSmart = false, resend = false, runDate = lastBusinessDayEasternDateString() } = {}) {
 
   // Pre-flight duplicate check, before fetching Gmail or sending anything.
   // evident_report_log.date is UNIQUE, so a same-day re-run was already

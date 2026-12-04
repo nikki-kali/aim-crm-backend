@@ -523,7 +523,7 @@ router.post('/evident-report/resend', auth, requireAdmin, async (req, res, next)
     res.status(202).json({ accepted: true, message: 'Building and sending the corrected dashboard now; it takes a few minutes.' })
     // With resend, nothing runs after the email is sent, so a failure means it
     // was not sent and the claim is freed for another try.
-    runEvidentReport({ resend: true })
+    runEvidentReport({ resend: true, runDate: day })
       .then((r) => console.log(`[reports] corrected dashboard re-sent: ${r.subject}`))
       .catch(async (err) => {
         console.error('[reports] corrected dashboard re-send failed:', err)
