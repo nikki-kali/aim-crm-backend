@@ -1,12 +1,13 @@
-// Booked Cases & WIP table to Melanie every weekday at 5:00 PM New York,
-// which is 6:00 AM Manila (user, 2026-12-04, after approving the preview).
-// Started by a cron-job.org timer (docs/scheduled-jobs.md, timer 10) at 5:00
-// and again at 5:15 PM: one send per report day, so the second call only
-// retries a run that did not send.
+// Booked Cases & WIP table to Melanie at 6:00 AM Manila, Tuesday to
+// Saturday (user, 2026-12-04, after approving the preview). Started by the
+// cron-job.org timer "AIM Booked & WIP to Melanie (6 AM Manila)" at 6:00 and
+// again at 6:15 AM Manila (time zone Asia/Manila, so no daylight-saving
+// shift): one send per report day, so the second call only retries a run
+// that did not send.
 //
-// At 5 PM New York that day's Evident emails are not in yet (they come
-// around 8 PM), so the table covers the last business day, the same day as
-// that morning's Leadership Dashboard.
+// 6 AM Manila is 5 PM New York (6 PM in summer), before that day's Evident
+// emails (around 8 PM), so the table covers the last business day, the same
+// day as that morning's Leadership Dashboard.
 //
 // Never sends a table of missing figures: if the day's booked figures or the
 // work in progress are missing (an Evident outage, a holiday), nothing goes
@@ -46,13 +47,16 @@ async function runBookedWipDaily({ build, send, alertApprover }) {
   return 'sent'
 }
 
-async function runBookedWipSummaryJob({ source = 'cron', force = false } = {}) {
+// `force` from the cron route is ignored: this goes to someone outside the
+// company, so it never sends twice for a day, and if the run record can't be
+// written it does not send at all (the 6:15 call retries).
+async function runBookedWipSummaryJob({ source = 'cron' } = {}) {
   // Required here, not at the top: evidentReport/index.js pulls in the whole
   // dashboard pipeline, and this keeps the module light for its tests.
   const { buildBookedWipAggregate, lastBusinessDayEasternDateString } = require('../services/evidentReport')
   const day = lastBusinessDayEasternDateString()
-  if (!force && !(await claimJobRun('booked-wip-summary', day, source))) {
-    console.log(`[booked-wip-summary] already sent for ${day}, skipping (${source})`)
+  if (!(await claimJobRun('booked-wip-summary', day, source, undefined, { failOpen: false }))) {
+    console.log(`[booked-wip-summary] already sent for ${day}, or the run record could not be written; not sending (${source})`)
     return 'already-ran'
   }
   try {
@@ -61,7 +65,7 @@ async function runBookedWipSummaryJob({ source = 'cron', force = false } = {}) {
       send: (agg, messages) => sendBookedWipSummary(agg, { to: BOOKED_WIP_DAILY_TO, messages }),
       alertApprover: (reason) => sendEmail({ to: [APPROVER_EMAIL], subject: 'Booked Cases & WIP was NOT sent to Melanie', html: `<p>${escapeHtml(reason)}</p>` }),
     })
-    // Only a send uses up the day; anything else may retry at 5:15.
+    // Only a send uses up the day; anything else may retry at 6:15.
     if (outcome !== 'sent') await releaseJobRun('booked-wip-summary', day)
     console.log(`[booked-wip-summary] ${day}: ${outcome}`)
     return outcome

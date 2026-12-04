@@ -17,7 +17,7 @@ All timers: Monday to Friday, time zone **America/New_York**, notifications on f
 | 7 | AIM · 9:00 Rep report auto-send | 9:00 | `POST /api/cron/sales-rep-daily-report-send` | Automatic send of each rep's report. Does nothing unless `SALES_REP_REPORT_AUTO_SEND` = `true` on Render. |
 | 8 | AIM · WhatsApp post tries | 6:15 to 9:45, every 30 min | `POST /api/cron/whatsapp-post` | WhatsApp progress picture to nadinekate.d.limjoco@gmail.com, once the day's figures are in. |
 | 9 | AIM · WhatsApp post final try | 10:15 | `POST /api/cron/whatsapp-post?final=true` | Last try; alerts the approver if the figures never came. |
-| 10 | AIM · 5 PM Booked & WIP to Melanie | 17:00 and 17:15 | `POST /api/cron/booked-wip-summary` | Booked Cases & WIP table (`jobs/bookedWipSummary.js`) to melairom@gmail.com, bcc media@, at 6:00 AM Manila. Covers the last business day (that day's Evident emails come later, around 8 PM). Sends once per report day; 17:15 only retries. If the figures are missing it sends nothing and emails the approver. |
+| 10 | AIM Booked & WIP to Melanie (6 AM Manila) | 6:00 and 6:15 AM **Manila**, Tue to Sat (this timer's time zone is Asia/Manila) | `POST /api/cron/booked-wip-summary` | Booked Cases & WIP table (`jobs/bookedWipSummary.js`) to melairom@gmail.com, bcc media@. Covers the last New York business day (that day's Evident emails come later, around 8 PM New York). Sends once per report day; 6:15 only retries. If the figures are missing it sends nothing and emails the approver. To stop it, disable this timer. |
 
 ## Things to know
 
