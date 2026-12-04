@@ -269,7 +269,10 @@ async function runEvidentReport({ requireEviSmart = false, resend = false } = {}
   }
 
   const repGoals = applyEviSmartNewDoctors(applyEvidentMtdToGoals(await fetchRepGoalsWithProgress(runDate), aggregate.companyMtdBilledByRep), eviDay.extras)
-  const built = buildCombinedLeadershipEmail(aggregate, historyRows, repGoals, {})
+  // The day's first send already logged its row; the chart adds today's live
+  // figures itself, so a re-send leaves that row out (no double count).
+  const buildHistory = resend ? historyRows.filter((r) => r.date !== runDate) : historyRows
+  const built = buildCombinedLeadershipEmail(aggregate, buildHistory, repGoals, {})
   const { html, sheetRow } = built
   const subject = resend ? `Updated: ${built.subject}` : built.subject
 
@@ -383,4 +386,4 @@ async function sendBookedWipSummaryPreview({ to } = {}) {
   return sendBookedWipSummary(aggregate, { to: to || [APPROVER_EMAIL], messages: allMessages })
 }
 
-module.exports = { runEvidentReport, sendEvidentReportForApproval, sendBookedWipSummaryPreview, applyEvidentMtdToGoals }
+module.exports = { runEvidentReport, sendEvidentReportForApproval, sendBookedWipSummaryPreview, applyEvidentMtdToGoals, lastBusinessDayEasternDateString }

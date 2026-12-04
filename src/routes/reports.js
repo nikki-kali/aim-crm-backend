@@ -13,13 +13,13 @@ const {
   sendRepDailyReport, sendRepDailyReportForApproval, buildDailyReportHtml, computeDailyDoctorStatus,
   REPORT_CC: DAILY_REPORT_CC,
 } = require('../services/salesRepDailyReport')
-const { runEvidentReport, sendEvidentReportForApproval, sendBookedWipSummaryPreview } = require('../services/evidentReport')
+const { runEvidentReport, sendEvidentReportForApproval, sendBookedWipSummaryPreview, lastBusinessDayEasternDateString } = require('../services/evidentReport')
 const { STALE_CLAIM_MINUTES, APPROVER_EMAIL, peekApprovalToken, consumeApprovalToken, markApprovalTokenSent, peekStaleUnsentClaim, claimFreshPreview } = require('../services/reportApproval')
 const contentApprovalRequest = require('../services/contentApproval/requestEmail')
 const winbackApproval = require('../services/winbackApproval')
 const weeklyUpdate = require('../services/weeklyUpdate')
 const { getCompanyTotalRevenue } = require('../services/clientRevenue')
-const { claimJobRun, releaseJobRun, todayEt } = require('../services/cronRuns')
+const { claimJobRun, releaseJobRun } = require('../services/cronRuns')
 const { resolveViewableRepId, fetchRepQ4Progress } = require('../services/repProgress')
 
 const router = express.Router()
@@ -514,11 +514,15 @@ router.post('/evident-report/send', auth, requireAdmin, async (req, res, next) =
 // in the background (the build takes minutes); media@ is bcc'd as always.
 router.post('/evident-report/resend', auth, requireAdmin, async (req, res, next) => {
   try {
-    const day = todayEt()
-    if (!(await claimJobRun('evident-report-resend', day, 'admin'))) {
-      return res.status(409).json({ error: `A corrected dashboard was already re-sent today (${day}).` })
+    // Keyed on the report's own day (the one runEvidentReport sends), and
+    // refused if the run record can't be written.
+    const day = lastBusinessDayEasternDateString()
+    if (!(await claimJobRun('evident-report-resend', day, 'admin', undefined, { failOpen: false }))) {
+      return res.status(409).json({ error: `The dashboard for ${day} was already re-sent, or the run record could not be written.` })
     }
     res.status(202).json({ accepted: true, message: 'Building and sending the corrected dashboard now; it takes a few minutes.' })
+    // With resend, nothing runs after the email is sent, so a failure means it
+    // was not sent and the claim is freed for another try.
     runEvidentReport({ resend: true })
       .then((r) => console.log(`[reports] corrected dashboard re-sent: ${r.subject}`))
       .catch(async (err) => {

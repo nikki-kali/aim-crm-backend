@@ -4,7 +4,8 @@ const db = require('../config/db')
 // first (and should run the job), false if it already ran. Fails OPEN: if
 // the run-record table is unreachable, run the job anyway — a missed
 // morning report is worse than a duplicate approval preview.
-async function claimJobRun(job, dateStr, source, query = (sql, params) => db.query(sql, params)) {
+// `failOpen: false` (manual sends to outside recipients) refuses instead.
+async function claimJobRun(job, dateStr, source, query = (sql, params) => db.query(sql, params), { failOpen = true } = {}) {
   try {
     const { rows } = await query(
       `INSERT INTO cron_job_runs (job, run_date, source) VALUES ($1, $2, $3)
@@ -13,8 +14,8 @@ async function claimJobRun(job, dateStr, source, query = (sql, params) => db.que
     )
     return rows.length > 0
   } catch (err) {
-    console.error(`[cron-runs] could not record run for ${job} ${dateStr}, running anyway:`, err.message)
-    return true
+    console.error(`[cron-runs] could not record run for ${job} ${dateStr}${failOpen ? ', running anyway' : ', not running'}:`, err.message)
+    return failOpen
   }
 }
 

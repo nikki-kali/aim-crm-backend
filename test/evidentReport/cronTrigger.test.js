@@ -36,6 +36,11 @@ test('if the run record is unreachable the job still runs (a missed report is wo
   await releaseJobRun('evident-crm-sync', '2026-09-25', boom); // must not throw
 });
 
+test('a manual re-send to leadership is refused when the run record is unreachable (failOpen: false)', async () => {
+  const boom = async () => { throw new Error('db down'); };
+  assert.equal(await claimJobRun('evident-report-resend', '2026-12-03', 'admin', boom, { failOpen: false }), false);
+});
+
 test('n8n error alert: names the workflow and step, escapes text, links only https runs', () => {
   const { subject, html } = cronRoute.buildN8nErrorEmail({ workflow: 'AIM · 6:00 AM Leadership Dashboard preview', node: 'Run leadership preview', error: '<script>x</script> timeout', url: 'https://n8n.workflowautomate.tech/workflow/1/executions/9' });
   assert.equal(subject, 'n8n problem: AIM · 6:00 AM Leadership Dashboard preview failed');
