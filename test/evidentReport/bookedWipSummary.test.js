@@ -26,7 +26,7 @@ const messages = [
 const agg = {
   runDate: '2026-11-27',
   missing: ['Cases Currently In Progress'],
-  eviSmart: { ytdTotalSalesValue: 725722.08 },
+  eviSmart: { ytdTotalSalesValue: 725722.08, dailyBilledValue: 4022.76, mtdBilledValue: 156564 },
   labTotals: {
     newJobs: { day: { value: 0, count: 0, source: 'thisMonth' }, mtd: { value: 171390.51, count: 1750, source: 'report12' } },
     inLab: { thisMonth: 17734, nextMonth: 50368, count: 613 },
@@ -56,10 +56,12 @@ test('every row says which day it covers', () => {
   const { subject, html } = buildBookedWipSummary(agg, messages);
   assert.equal(subject, 'Booked Cases & WIP - Friday, November 27, 2026');
   for (const s of [
-    'Total Booked Cases: Fri, Nov 27<',
-    'month to date (through Fri, Nov 27)',
+    'Daily Total Booked Cases: Fri, Nov 27<',
+    'Daily Billed: Fri, Nov 27<', '>$4,023<',
+    'MTD Booked Cases (through Fri, Nov 27)',
     'year to date (through Fri, Nov 27)',
-    'Total WIP: KPI page (Mon, Nov 30, morning)',
+    'MTD Sales (Work in Progress) (Mon, Nov 30, morning)',
+    'MTD Billed (through Fri, Nov 27)<', '>$156,564<',
     'Total WIP: Cases Currently In Progress (Sun, Nov 29)',
     '>1,750<', '>$171,391<', '>640<', '>$69,491<', '>613<', '>$69,576<',
     'AIM 352 cases / $35,965, Kings Highway 261 cases / $33,611',
@@ -68,13 +70,21 @@ test('every row says which day it covers', () => {
   assert.ok(!/—/.test(html));
 });
 
+test('rows come in the order the user listed (2026-12-04)', () => {
+  const { html } = buildBookedWipSummary(agg, messages);
+  const at = (t) => html.indexOf(t);
+  const order = ['Daily Total Booked Cases', 'Daily Billed', 'MTD Booked Cases', 'MTD Sales (Work in Progress)', 'MTD Billed', 'year to date', 'Cases Currently In Progress ('];
+  order.forEach((t) => assert.ok(at(t) > 0, `missing ${t}`));
+  for (let i = 1; i < order.length; i++) assert.ok(at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`);
+});
+
 test('a missing figure reads N/A, never $0', () => {
   const { html, figures } = buildBookedWipSummary({ runDate: '2026-11-27', missing: [], labTotals: null }, []);
   assert.equal(figures.bookedDay, null);
   assert.equal(figures.ytd, null);
   assert.equal(figures.kpiWip, null);
   assert.equal(figures.inProgress, null);
-  assert.equal((html.match(/>N\/A</g) || []).length, 10);
+  assert.equal((html.match(/>N\/A</g) || []).length, 12);
   assert.equal(ytdBookedFor(messages, '2026-11-25'), null);
 });
 

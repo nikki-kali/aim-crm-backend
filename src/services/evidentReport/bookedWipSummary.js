@@ -106,8 +106,13 @@ function summaryFigures(agg, messages = []) {
       }
     : null
 
+  // Billed: exactly the dashboard's Today "Billed" and "Billed (MTD)" cards,
+  // with no fallback (the dashboard shows N/A rather than report #40's MTD).
+  const es = (agg && agg.eviSmart) || {}
   return {
     runDate,
+    billedDay: isNum(es.dailyBilledValue) ? Number(es.dailyBilledValue) : null,
+    billedMtd: isNum(es.mtdBilledValue) ? Number(es.mtdBilledValue) : null,
     bookedDay: pick(nj.day),
     bookedMtd: pick(nj.mtd),
     ytd: isDate(runDate) ? ytdBookedFor(messages, runDate) : null,
@@ -130,14 +135,20 @@ function buildBookedWipSummary(agg, messages = []) {
     : 'This Month report'
   const ip = f.inProgress
 
+  // Order as the user listed it (2026-12-04): day booked (cases + value), day
+  // billed, month booked (cases + value), MTD Sales (Work in Progress), MTD
+  // billed; then year-to-date booked and Evident's separate WIP report.
+  const notApplicable = '' // billed has no case count
   const rows = [
-    [`Total Booked Cases: ${day}`, count(f.bookedDay && f.bookedDay.count), money(f.bookedDay && f.bookedDay.value), daySource],
-    [`Total Booked Cases: month to date (through ${day})`, count(f.bookedMtd && f.bookedMtd.count), money(f.bookedMtd && f.bookedMtd.value), mtdSource],
-    [`Total Booked Cases: year to date (through ${f.ytd ? dayShort(f.ytd.date) : day})`, count(f.ytd && f.ytd.count), money(f.ytd && f.ytd.value), 'Evident "YTD Booked Cases - Nadine", by arrival date, since the lab moved to Evident'],
-    [`Total WIP: KPI page (${kpiWhen})`, count(f.kpiWip && f.kpiWip.count), money(f.kpiWip && f.kpiWip.value),
+    [`Daily Total Booked Cases: ${day}`, count(f.bookedDay && f.bookedDay.count), money(f.bookedDay && f.bookedDay.value), daySource],
+    [`Daily Billed: ${day}`, notApplicable, money(f.billedDay), 'Evident\'s daily billed report (the Leadership Dashboard\'s "Billed" for the day)'],
+    [`MTD Booked Cases (through ${day})`, count(f.bookedMtd && f.bookedMtd.count), money(f.bookedMtd && f.bookedMtd.value), mtdSource],
+    [`MTD Sales (Work in Progress) (${kpiWhen})`, count(f.kpiWip && f.kpiWip.count), money(f.kpiWip && f.kpiWip.value),
       f.kpiWip
         ? `Evident "This Month" (KPI) report: In Lab ${money(f.kpiWip.inLab.value)} (${count(f.kpiWip.inLab.count)} cases) + On Hold ${money(f.kpiWip.onHold.value)} (${count(f.kpiWip.onHold.count)} cases)`
         : 'Evident "This Month" (KPI) report: In Lab + On Hold'],
+    [`MTD Billed (through ${day})`, notApplicable, money(f.billedMtd), 'Evident "This Month" (KPI) report, Invoices this month (the Leadership Dashboard\'s "Billed (MTD)")'],
+    [`Total Booked Cases: year to date (through ${f.ytd ? dayShort(f.ytd.date) : day})`, count(f.ytd && f.ytd.count), money(f.ytd && f.ytd.value), 'Evident "YTD Booked Cases - Nadine", by arrival date, since the lab moved to Evident'],
     [`Total WIP: Cases Currently In Progress (${ip ? dayShort(ip.date) : day})`, count(ip && ip.count), money(ip && ip.value),
       ip && ip.aim && ip.kh
         ? `Evident's separate WIP report: AIM ${count(ip.aim.count)} cases / ${money(ip.aim.value)}, Kings Highway ${count(ip.kh.count)} cases / ${money(ip.kh.value)}`
