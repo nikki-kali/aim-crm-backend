@@ -7,6 +7,7 @@ const { runWhatsappPostJob } = require('../jobs/whatsappPost')
 const { runContentApprovalFollowupJob } = require('../jobs/contentApprovalFollowup')
 const { runShotListJob } = require('../jobs/shotLists')
 const { runBufferPublishJob } = require('../jobs/bufferPublish')
+const { runBookedWipSummaryJob } = require('../jobs/bookedWipSummary')
 const { checkEvidentEmails, buildMissingEmailsAlert } = require('../services/evidentReport/emailCheck')
 const { fetchEviSmartHeaders } = require('../services/evidentReport/gmailFetch')
 const { sendEmail } = require('../services/email')
@@ -31,6 +32,7 @@ const JOBS = {
   'content-approval-followup': runContentApprovalFollowupJob,
   'shot-list': runShotListJob,
   'buffer-publish': runBufferPublishJob,
+  'booked-wip-summary': runBookedWipSummaryJob,
 }
 
 function isAuthorized(provided, secret) {

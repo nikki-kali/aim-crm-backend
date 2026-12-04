@@ -370,9 +370,9 @@ async function sendEvidentReportForApproval() {
   return { subject, approveUrl }
 }
 
-// The Booked Cases & WIP table built from today's live figures, sent only to
-// APPROVER_EMAIL (or `to`) as a preview. No log write, no leadership send.
-async function sendBookedWipSummaryPreview({ to } = {}) {
+// The dashboard's figures for the last business day, as the Booked Cases &
+// WIP table needs them: { aggregate, messages }. No send, no log write.
+async function buildBookedWipAggregate() {
   const runDate = lastBusinessDayEasternDateString()
   const allMessages = await fetchEvidentEmails()
   const messages = allMessages.filter((m) => m.date === runDate)
@@ -382,7 +382,14 @@ async function sendBookedWipSummaryPreview({ to } = {}) {
   aggregate.eviSmart = applyEmailMtdTotals(eviDay.totals, aggregate)
   applyArrivalsBooked(aggregate, eviDay.totals, runDate)
   await applyLabTotals(aggregate, allMessages, runDate)
-  return sendBookedWipSummary(aggregate, { to: to || [APPROVER_EMAIL], messages: allMessages })
+  return { aggregate, messages: allMessages }
 }
 
-module.exports = { runEvidentReport, sendEvidentReportForApproval, sendBookedWipSummaryPreview, applyEvidentMtdToGoals, lastBusinessDayEasternDateString }
+// The Booked Cases & WIP table built from today's live figures, sent only to
+// APPROVER_EMAIL (or `to`) as a preview. No log write, no leadership send.
+async function sendBookedWipSummaryPreview({ to } = {}) {
+  const { aggregate, messages } = await buildBookedWipAggregate()
+  return sendBookedWipSummary(aggregate, { to: to || [APPROVER_EMAIL], messages })
+}
+
+module.exports = { runEvidentReport, sendEvidentReportForApproval, sendBookedWipSummaryPreview, buildBookedWipAggregate, applyEvidentMtdToGoals, lastBusinessDayEasternDateString }
