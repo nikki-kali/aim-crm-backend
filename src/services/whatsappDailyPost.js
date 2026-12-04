@@ -8,7 +8,9 @@ const {
   eviSmartNewDoctorsForRep,
   evidentMtdForRep,
   frederickNewDoctors,
+  DOCTORS_ONLY_REPS,
 } = require('./salesRepDailyReport')
+const { doctorsOnlyCounts } = require('./evidentReport/evidentDay')
 const { PUSH_QUOTES } = require('./email')
 const { buildTeamProgressChartUrl } = require('./evidentReport/chart')
 
@@ -58,30 +60,21 @@ function newDoctorsSinceLastPost(list, dateStr) {
 // 2 a week and 8 a month (user request, 2026-12-03; no sales target). He gets
 // a doctors-only card and stays out of the sales pace, the team totals and
 // the chart.
-const FREDERICK_GOALS = { firstName: 'Frederick', weekTarget: 2, monthTarget: 8 }
-
-const mondayOf = (iso) => {
-  const d = new Date(`${iso}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
-  return d.toISOString().slice(0, 10)
-}
+// Goals live in salesRepDailyReport.js (DOCTORS_ONLY_REPS), shared with his
+// Daily Sales Report.
+const { firstName, weekTarget, monthTarget } = DOCTORS_ONLY_REPS['frederick@aimdentallab.com']
+const FREDERICK_GOALS = { firstName, weekTarget, monthTarget }
 
 // found = { current, previous } (this and last month's new doctors) or null.
-// A count that can't be known is null, shown as a dash, never 0. The week is
-// Monday to the report day; a week that began last month needs last month's
-// list too.
+// A count that can't be known is null, shown as a dash, never 0.
 function doctorsOnlyRep(found, dateStr, goals = FREDERICK_GOALS) {
-  const current = found && Array.isArray(found.current) ? found.current : null
-  const previous = found && Array.isArray(found.previous) ? found.previous : null
-  const monday = mondayOf(dateStr)
-  const pool = current && (monday.slice(0, 7) === dateStr.slice(0, 7) ? current : previous ? [...previous, ...current] : null)
-  const all = [...(previous || []), ...(current || [])]
+  const c = doctorsOnlyCounts(found, dateStr)
   return {
     ...goals,
-    monthCur: current ? current.length : null,
-    weekCur: pool ? pool.filter((d) => d.firstCaseIso >= monday && d.firstCaseIso <= dateStr).length : null,
-    newDoctorNames: (current || []).map((d) => d.name),
-    signedSinceLastPost: newDoctorsSinceLastPost(all, dateStr).map((d) => d.name),
+    monthCur: c.month,
+    weekCur: c.week,
+    newDoctorNames: c.names,
+    signedSinceLastPost: newDoctorsSinceLastPost(c.all, dateStr).map((d) => d.name),
   }
 }
 

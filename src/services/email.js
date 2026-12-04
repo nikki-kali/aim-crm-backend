@@ -651,7 +651,7 @@ function salesRepDailyReportEmailClassic({ repName, dateLabel, doctors, totalCou
 </body></html>`
 }
 
-function salesRepDailyReportEmailRedesigned({ repName, dateLabel, doctors, totalCount, submittedCount, notSubmittedCount, test, salesGoal, doctorsGoal, daysLeft, barsGifUrl, dailyStats }) {
+function salesRepDailyReportEmailRedesigned({ repName, dateLabel, doctors, totalCount, submittedCount, notSubmittedCount, test, salesGoal, doctorsGoal, daysLeft, barsGifUrl, dailyStats, dailyNote = 'Booked and Billed reflect only doctors currently assigned to you in the CRM.' }) {
   const { ink, slate, teal, deep, success } = BRAND
   const danger = '#b91c1c'
   const hairline = '#dcebe9'
@@ -769,7 +769,7 @@ function salesRepDailyReportEmailRedesigned({ repName, dateLabel, doctors, total
         ${dailyCard('New Doctors Today', dailyStats.dailyNewDoctors, weeklyDoctorsSub(dailyStats.doctorsThisWeek, dailyStats.weeklyDoctorsTarget))}
       </tr>
     </table>
-    <p style="margin:8px 0 0;font-family:${FONT_DATA};font-size:11px;color:${slate}">Booked and Billed reflect only doctors currently assigned to you in the CRM.</p>
+    <p style="margin:8px 0 0;font-family:${FONT_DATA};font-size:11px;color:${slate}">${escapeHtml(dailyNote)}</p>
   </div>` : ''
 
   // "Reach out" (blue) for Prospects who've never sent a first case, and

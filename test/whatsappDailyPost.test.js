@@ -87,16 +87,16 @@ test('each rep shows month-to-date BOOKED and BILLED (both from Evident) on the 
   try {
     const post = await buildWhatsappDailyPost('2026-10-05', 6)
     const william = post.reps.find((r) => r.firstName === 'William')
-    const james = post.reps.find((r) => r.firstName === 'James')
     assert.equal(william.salesCur, 569.96, 'billed still drives the Monthly sales bar')
     assert.equal(william.bookedCur, 532.49)
-    assert.equal(james.bookedCur, 261)
-    assert.equal(post.team.bookedCur, 793.49)
+    // James Delaney was removed from the post (user request, 2026-12-04).
+    assert.equal(post.reps.find((r) => r.firstName === 'James'), undefined)
+    assert.equal(post.team.bookedCur, 532.49)
     assert.doesNotMatch(post.caption, /\$|Booked|Billed/)
     const text = buildWhatsappImageHtml(post, 'msg').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
     assert.match(text, /William Alexander|William/)
     assert.match(text, /Booked \$532 Billed \$570/)
-    assert.match(text, /Booked \$261 Billed \$0/)
+    assert.doesNotMatch(text, /James|\$261/)
   } finally {
     mtdStub = async () => 1000
   }
@@ -116,13 +116,12 @@ test('a booked figure Evident did not provide shows a dash, not a made-up number
 })
 
 test('the new doctor or practice names appear under each rep on the image', async () => {
-  namesStub = async (email) => (email === 'james@aimdentallab.com' ? ['Dr. Idelle Brand', 'Domino Dental'] : [])
+  namesStub = async (email) => (email === 'williama@aimdentallab.com' ? ['Dr. Idelle Brand', 'Domino Dental'] : [])
   try {
     const post = await buildWhatsappDailyPost('2026-10-08', 9)
-    const james = post.reps.find((r) => r.firstName === 'James')
-    assert.deepEqual(james.newDoctorNames, ['Dr. Idelle Brand', 'Domino Dental'])
     const william = post.reps.find((r) => r.firstName === 'William')
-    assert.deepEqual(william.newDoctorNames, [])
+    assert.deepEqual(william.newDoctorNames, ['Dr. Idelle Brand', 'Domino Dental'])
+    assert.equal(post.reps.length, 1, 'William only: James was removed 2026-12-04')
     const text = buildWhatsappImageHtml(post, 'msg').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
     assert.match(text, /Dr\. Idelle Brand/)
     assert.match(text, /Domino Dental/)

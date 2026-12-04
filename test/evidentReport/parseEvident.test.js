@@ -172,15 +172,16 @@ test('By Sales Rep section (Report #2) renders real per-rep daily and MTD figure
   // No "By Sales Rep" sub-label, and each rep sits in their own card
   // (user request, 2026-09-23).
   assert.doesNotMatch(html, /By Sales Rep/);
-  assert.match(html, /James Delaney/);
+  // James Delaney was removed from the dashboard (user request, 2026-12-04).
+  assert.doesNotMatch(html, /James Delaney/);
   assert.match(html, /William Alexander/);
-  assert.match(html, /James Delaney[\s\S]*?<div style="margin:14px 36px 0;padding:16px 18px[^"]*">\s*<p[^>]*>William Alexander/);
+  assert.match(html, /William Alexander[\s\S]*?<div style="margin:14px 36px 0;padding:16px 18px[^"]*">\s*<p[^>]*>Frederick Zareh/);
   // Real fixture: William has exactly 1 booked case (Dr. Alberto Gonzalez,
   // $0) and 1 billed case ($0) attributed to him; James has none of either.
   // Rendered as a compact mini stat card: count, then value inline.
   assert.match(html, />1 <span[\s\S]{0,100}?\$0\.00/);
   // Real per-rep MTD columns straight from Evident's own totals row.
-  assert.match(html, /\$1,458\.97/); // James MTD Billed
+  assert.doesNotMatch(html, /\$1,458\.97/); // James MTD Billed, no longer shown
   assert.match(html, /\$497\.45/); // William MTD Billed
 });
 
@@ -228,7 +229,7 @@ test('Goal Progress section (Report #3) renders real goal data passed in by the 
   // context.
   const { html: noGoalsHtml } = buildReport3Email(agg, [], []);
   assert.match(noGoalsHtml, /Goal Progress/);
-  assert.match(noGoalsHtml, /No active goals for James or William this period\./);
+  assert.match(noGoalsHtml, /No active goals for William this period\./);
 });
 
 test('Goal Progress "remaining to reach target" reads "Target reached" once a goal hits 100%', () => {
@@ -367,7 +368,7 @@ test('buildCombinedLeadershipEmail merges all 3 reports into one email with one 
   const agg = parseAndAggregate(ALL_MESSAGES, { runDate: '2026-09-11' });
   agg.eviSmart = extractEviSmartTotals(fixture('evismart-daily-sales-report-sep22-populated.html'));
   const repGoals = [
-    { repName: 'James Delaney', goals: [{ title: '36 New Doctors by Dec 2026', metric: 'new_doctors', target: 36, current_value: 3, progress_pct: 8 }] },
+    { repName: 'William Alexander', goals: [{ title: '36 New Doctors by Dec 2026', metric: 'new_doctors', target: 36, current_value: 3, progress_pct: 8 }] },
   ];
   const { subject, html, sheetRow } = buildCombinedLeadershipEmail(agg, [], repGoals, {});
 
@@ -376,7 +377,8 @@ test('buildCombinedLeadershipEmail merges all 3 reports into one email with one 
   assert.match(html, /Booked Cases · /);
   assert.match(html, /YTD Sales Value Total/);
   assert.doesNotMatch(html, /By Sales Rep/);
-  assert.match(html, /James Delaney/);
+  assert.match(html, /William Alexander/);
+  assert.doesNotMatch(html, /James Delaney/);
   assert.match(html, /36 New Doctors by Dec 2026/);
   assert.match(html, /\$2\.7M YTD Sales Value Total Goal/);
   // No "Leadership Sales Summary" heading (user request, 2026-09-23) and
@@ -401,7 +403,7 @@ test('buildCombinedLeadershipEmail merges all 3 reports into one email with one 
   const customerTableIdx = html.indexOf("Booked Cases · ");
   assert.ok(goalIdx > 0 && kpiIdx > goalIdx, 'KPI trend/comparison section should come right after the $2.7M goal bar');
   assert.ok(kpiIdx < repIdx, 'headline section (incl. KPI) should come before Sales Performance by Representative');
-  assert.ok(repIdx < jamesMtdIdx && jamesMtdIdx < jamesGoalIdx, 'James\'s own goal should render right after his own MTD cards, inside the Sales Performance by Representative section');
+  assert.ok(repIdx < jamesMtdIdx && jamesMtdIdx < jamesGoalIdx, 'the rep\'s own goal (William\'s here) should render right after his own MTD cards, inside the Sales Performance by Representative section');
   assert.ok(jamesGoalIdx < customerTableIdx, 'the long customer-detail table should be the very last section');
 
   // sheetRow (needed for the daily history log) still comes through,
@@ -413,20 +415,21 @@ test('buildCombinedLeadershipEmail merges all 3 reports into one email with one 
 test('buildReport2Body places each rep\'s own goal bars directly under their MTD cards, not a shared section', () => {
   const agg = parseAndAggregate(ALL_MESSAGES, { runDate: '2026-09-11' });
   const repGoals = [
-    { repName: 'James Delaney', goals: [{ title: '36 New Doctors by Dec 2026', metric: 'new_doctors', target: 36, current_value: 3, progress_pct: 8 }] },
-    { repName: 'William Alexander', goals: [] },
+    { repName: 'William Alexander', goals: [{ title: '36 New Doctors by Dec 2026', metric: 'new_doctors', target: 36, current_value: 3, progress_pct: 8 }] },
   ];
   const { html } = buildReport2Email(agg, repGoals);
 
   assert.match(html, /36 New Doctors by Dec 2026/);
-  // William has no goals — no "no goals" note bleeds into his own block,
-  // it only appears once for the section as a whole when NEITHER rep has any.
+  // William's goal renders inside his own block, after his MTD cards and
+  // before Frederick's block; no "no goals" note when he has one.
   const williamIdx = html.indexOf('William Alexander');
-  const jamesGoalIdx = html.indexOf('36 New Doctors by Dec 2026');
-  assert.ok(jamesGoalIdx < williamIdx, 'James\'s goal renders before William\'s block (right after James\'s own MTD cards)');
+  const goalIdx = html.indexOf('36 New Doctors by Dec 2026');
+  const fredIdx = html.indexOf('Frederick Zareh');
+  assert.ok(williamIdx < goalIdx && goalIdx < fredIdx, 'William\'s goal renders right after his own MTD cards');
+  assert.doesNotMatch(html, /No active goals/);
 
   const { html: noGoalsHtml } = buildReport2Email(agg, []);
-  assert.match(noGoalsHtml, /No active goals for James or William this period\./);
+  assert.match(noGoalsHtml, /No active goals for William this period\./);
 });
 
 test('extractDailyBookedCustomerNames pulls row-level Customer Name values, dropping the blank totals row', () => {
@@ -646,16 +649,15 @@ test("repKeyFromSalesperson matches Evident's truncated salesperson labels (real
   assert.equal(repKeyFromSalesperson('jamesbond-not-a-rep x'), null);
 });
 
-test("James's booked case shows on the dashboard when Evident labels it 'james dela' (real 23 Sep Daily Booking Report)", () => {
+test("'james dela' rows still parse, but James has no card on the dashboard any more (removed 2026-12-04)", () => {
   const html = fixture('company-daily-booked-nadine-sep23-james.html');
   const rows = extractBookingRows(html);
   assert.ok(rows.some((r) => r.salesperson === 'james dela' && r.ref === '6139'));
   const agg = parseAndAggregate(ALL_MESSAGES, { runDate: '2026-09-23' });
   agg.companyDailyBookedRows = rows;
   const { html: report } = buildReport2Email(agg);
-  // James's block: 1 case, $50.00 (Dr. Joel Manley, ref 6139).
-  const jamesBlock = report.slice(report.indexOf('James Delaney'), report.indexOf('William Alexander'));
-  assert.match(jamesBlock, /Total Daily Booked<\/p>\s*<p[^>]*>1 <span[^>]*>\$50\.00<\/span>/);
+  assert.doesNotMatch(report, /James Delaney/);
+  assert.match(report, /William Alexander/);
 });
 
 test('applyEmailMtdTotals: company MTD Booked/Billed come from the two Evident emails, not EviSmart (real 25 Sep: Billed differed by $1,443.00)', () => {

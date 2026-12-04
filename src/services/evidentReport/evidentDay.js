@@ -140,6 +140,26 @@ function fredNewDoctorsFrom(day, runDate) {
   return { current: [], previous: runDate.slice(5, 7) === '01' ? null : [], source: 'noBookings' }
 }
 
+// Counts for a doctors-only rep from fredNewDoctorsFrom's result: this month,
+// this week (Monday to dateStr; a week that began last month needs last
+// month's list), the report day, this month's names, and every doctor in
+// both lists. A count that can't be known is null, never 0.
+function doctorsOnlyCounts(found, dateStr) {
+  const current = found && Array.isArray(found.current) ? found.current : null
+  const previous = found && Array.isArray(found.previous) ? found.previous : null
+  const d = new Date(`${dateStr}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
+  const monday = d.toISOString().slice(0, 10)
+  const pool = current && (monday.slice(0, 7) === dateStr.slice(0, 7) ? current : previous ? [...previous, ...current] : null)
+  return {
+    month: current ? current.length : null,
+    week: pool ? pool.filter((x) => x.firstCaseIso >= monday && x.firstCaseIso <= dateStr).length : null,
+    today: current ? current.filter((x) => x.firstCaseIso === dateStr).length : null,
+    names: (current || []).map((x) => x.name),
+    all: [...(previous || []), ...(current || [])],
+  }
+}
+
 // One row per customer for the dashboard's "Today's Booked Cases" table, from
 // the Daily Booking Report's per-case rows (code, name and value only).
 function dailyCustomersFrom(html) {
@@ -323,4 +343,4 @@ function buildEvidentDay(messages, runDate, arrivalsMessages = []) {
   return { totals, extras }
 }
 
-module.exports = { ARRIVALS_SUBJECT, isoFromCell, parseArrivalsByDay, arrivalsFor, NEW_DOCTOR_COUNTED_FROM, doctorDisplayName, buildEvidentDay, parseLastMonthVsMtd, parseNewDoctors, fredNewDoctorsFrom, dailyCustomersFrom, monthIndexFromCell }
+module.exports = { ARRIVALS_SUBJECT, isoFromCell, parseArrivalsByDay, arrivalsFor, NEW_DOCTOR_COUNTED_FROM, doctorDisplayName, buildEvidentDay, parseLastMonthVsMtd, parseNewDoctors, fredNewDoctorsFrom, doctorsOnlyCounts, dailyCustomersFrom, monthIndexFromCell }

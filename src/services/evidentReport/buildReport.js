@@ -541,11 +541,11 @@ function buildReport2Body(agg, repGoals = []) {
 
   const missingBanner = buildMissingBanner(agg);
 
-  const jamesGoals = goalsFor('James Delaney');
+  // James Delaney was removed from the dashboard 2026-12-04 (user request).
   const williamGoals = goalsFor('William Alexander');
   const fredGoals = goalsFor('Frederick Zareh');
-  const noGoalsNote = repGoals.length === 0 || (jamesGoals.length === 0 && williamGoals.length === 0)
-    ? `<p style="margin:10px 0 0;font-size:9.5px;color:${BRAND.slate}">No active goals for James or William this period.</p>`
+  const noGoalsNote = repGoals.length === 0 || williamGoals.length === 0
+    ? `<p style="margin:10px 0 0;font-size:9.5px;color:${BRAND.slate}">No active goals for William this period.</p>`
     : '';
 
   // One glass card per rep (user request, 2026-09-23) so each rep's
@@ -557,13 +557,7 @@ function buildReport2Body(agg, repGoals = []) {
 
   const body = `
   ${missingBanner}
-  ${repCard(24, repBlock('James Delaney', {
-    booked: dailyBookedByRep.james,
-    billed: dailyBilledByRep.james,
-    mtdBooked: agg.companyMtdBookedByRep ? agg.companyMtdBookedByRep.james : null,
-    mtdBilled: agg.companyMtdBilledByRep ? agg.companyMtdBilledByRep.james : null,
-  }, jamesGoals))}
-  ${repCard(14, repBlock('William Alexander', {
+  ${repCard(24, repBlock('William Alexander', {
     booked: dailyBookedByRep.william,
     billed: dailyBilledByRep.william,
     mtdBooked: agg.companyMtdBookedByRep ? agg.companyMtdBookedByRep.william : null,
@@ -707,7 +701,7 @@ function buildReport3Body(agg, historyRows = [], repGoals = []) {
   ${repGoals.filter((r) => r.goals.length > 0).map(repCard).join('')}` : `
   <div style="margin:24px 36px 0;padding:16px 18px;background:${BRAND.glassBg};border:1px solid ${BRAND.glassBorder};border-radius:16px;box-shadow:${BRAND.glassShadow}">
     ${sectionLabel('Goal Progress')}
-    <p style="margin:0;font-size:13px;color:${BRAND.slate}">No active goals for James or William this period.</p>
+    <p style="margin:0;font-size:13px;color:${BRAND.slate}">No active goals for William this period.</p>
   </div>`;
 
   return { kpiSection, goalsSection };
@@ -849,7 +843,7 @@ function buildCombinedLeadershipEmail(agg, historyRows = [], repGoals = [], over
   const sourceNote = `
   <div style="margin:24px 36px 0;padding:14px 18px;background:${BRAND.blueMist};border:1px solid ${HAIRLINE};border-radius:14px">
     <p style="margin:0 0 6px;font-family:${FONT_DATA};font-size:10px;font-weight:500;letter-spacing:.09em;text-transform:uppercase;color:${BRAND.slate}">Where these numbers come from</p>
-    <p style="margin:0;font-size:11px;line-height:1.5;color:${BRAND.slate}">${es && es.bookedSource === 'arrivals' ? 'Booked (today, MTD and each rep&#39;s MTD booked) counts cases by arrival date, from Evident&#39;s next-morning &quot;Daily Arrivals by Day&quot; report, the same date the Daily Activity Report uses.' : 'Booked counts cases by arrival date, from Evident&#39;s 8 PM daily emails (the next-morning &quot;Daily Arrivals by Day&quot; report was not in yet).'} Billed, YTD, last month and the booked cases by customer list come from Evident&#39;s daily emails; James and William&#39;s daily figures come from their own Evident emails. Goal progress comes from the CRM.</p>
+    <p style="margin:0;font-size:11px;line-height:1.5;color:${BRAND.slate}">${es && es.bookedSource === 'arrivals' ? 'Booked (today, MTD and each rep&#39;s MTD booked) counts cases by arrival date, from Evident&#39;s next-morning &quot;Daily Arrivals by Day&quot; report, the same date the Daily Activity Report uses.' : 'Booked counts cases by arrival date, from Evident&#39;s 8 PM daily emails (the next-morning &quot;Daily Arrivals by Day&quot; report was not in yet).'} Billed, YTD, last month and the booked cases by customer list come from Evident&#39;s daily emails; William&#39;s and Frederick&#39;s daily figures come from their own Evident emails. Goal progress comes from the CRM.</p>
     ${asOfNote}
   </div>`;
 

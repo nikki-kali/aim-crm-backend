@@ -1,13 +1,13 @@
 const db = require('../config/db')
 const { sendEmail, salesRepDailyReportEmail } = require('./email')
 const { fetchEvidentEmailsInRange, fetchEviSmartEmails } = require('./evidentReport/gmailFetch')
-const { extractDailyBookedCustomerNames, extractBookingRows, extractBilledRows, parseTable, rowToObj, extractRepColumns, pickEviSmartMessageForDate, extractEviSmartExtras } = require('./evidentReport/parseEvident')
+const { extractDailyBookedCustomerNames, extractBookingRows, extractBilledRows, parseTable, rowToObj, extractRepColumns, pickEviSmartMessageForDate, extractEviSmartExtras, repKeyFromSalesperson } = require('./evidentReport/parseEvident')
 const { computeProgress } = require('./goalProgress')
 const { APPROVER_EMAIL, createApprovalToken, buildApproveUrl, injectApprovalBanner } = require('./reportApproval')
 const { renderGoalBarsGif } = require('./goalBarGifRenderer')
 const { checkBookedMtd, previousWeekday, sameMonth } = require('./evidentReport/bookedMtdGuard')
 const { countEviSmartNewDoctors } = require('./evidentReport/eviSmartPrimary')
-const { buildEvidentDay } = require('./evidentReport/evidentDay')
+const { buildEvidentDay, doctorsOnlyCounts } = require('./evidentReport/evidentDay')
 const { buildHoldUrl } = require('./reportHold')
 const { todayEt } = require('./cronRuns')
 
@@ -20,7 +20,10 @@ function repAutoSendLabel() {
 // IN ('staff','sales_rep') would also catch Yoel Klein and the TEST
 // ACCOUNT, both sales_rep but neither a real AIM rep for this report. See
 // docs/superpowers/specs/2026-09-15-sales-rep-daily-and-leadership-report-design.md.
-const DAILY_REPORT_REP_EMAILS = ['james@aimdentallab.com', 'williama@aimdentallab.com']
+// James Delaney was removed 2026-12-04 (user request): no Daily Sales Report,
+// no WhatsApp card and no dashboard goals for him. His Evident column still
+// counts in company totals (EVIDENT_REP_KEY_BY_EMAIL keeps his key).
+const DAILY_REPORT_REP_EMAILS = ['williama@aimdentallab.com']
 // Yoel is cc'd on both reps' emails for visibility, not sent his own
 // personalized report for his own KH doctors.
 const REPORT_CC = ['yoel@khdentallab.com', 'execassistant@aimdentallab.com', 'ben@aimdentallab.com', 'jlj7188@gmail.com']
@@ -30,6 +33,18 @@ const REPORT_CC = ['yoel@khdentallab.com', 'execassistant@aimdentallab.com', 'be
 // "Alexander, WIlliam" column headers) — same two reps as
 // DAILY_REPORT_REP_EMAILS, just keyed the other way for this lookup.
 const EVIDENT_REP_KEY_BY_EMAIL = { 'james@aimdentallab.com': 'james', 'williama@aimdentallab.com': 'william' }
+
+// Reps whose only goal is new doctors, with no sales target (user request,
+// 2026-12-03: Frederick Zareh, 2 a week and 8 a month). They get their own
+// Daily Sales Report (doctors-only, see buildDailyReportHtml) and a
+// doctors-only WhatsApp card, but stay out of DAILY_REPORT_REP_EMAILS, which
+// also drives the leadership dashboard's rep goals and the WhatsApp sales
+// cards. `key` is the rep's key in Evident's Salesperson column.
+const DOCTORS_ONLY_REPS = {
+  'frederick@aimdentallab.com': { key: 'fred', firstName: 'Frederick', monthTarget: 8, weekTarget: 2 },
+}
+// Everyone who gets a Daily Sales Report. A rep without a CRM user is skipped.
+const DAILY_REPORT_SEND_EMAILS = [...DAILY_REPORT_REP_EMAILS, ...Object.keys(DOCTORS_ONLY_REPS)]
 
 // The exact EXPECTED label parseEvident.js uses for each rep's daily
 // report — used throughout this file to fetch/filter that rep's own
@@ -685,10 +700,72 @@ function daysBetween(startStr, endStr) {
   return days
 }
 
+// A doctors-only rep's booked and billed for exactly dateStr: the day's
+// company-wide Daily Booking/Billed Report rows whose Salesperson column is
+// this rep (he has no doctors of his own in the CRM to match on, unlike
+// computeRepDailyEvidentStats). No matching row is a real 0; an email that
+// could not be read is null (a dash), and neither readable is `unavailable`.
+async function computeDailyStatsBySalesperson(repKey, dateStr) {
+  const empty = { dailyBookedCount: null, dailyBookedValue: null, dailyBilledCount: null, dailyBilledValue: null }
+  try {
+    const [bookingMessages, billedMessages] = await Promise.all([
+      fetchEvidentEmailsInRange(`subject:"Daily Booking Report - Nadine" newer_than:5d`),
+      fetchEvidentEmailsInRange(`subject:"Daily Billed Report - Nadine" newer_than:5d`),
+    ])
+    const bookingMsg = bookingMessages.find((m) => m.date === dateStr)
+    const billedMsg = billedMessages.find((m) => m.date === dateStr)
+    if (!bookingMsg && !billedMsg) return { ...empty, unavailable: true }
+    const mine = (rows) => rows.filter((r) => repKeyFromSalesperson(r.salesperson) === repKey)
+    const bookingRows = bookingMsg ? mine(extractBookingRows(bookingMsg.html)) : null
+    const billed = billedMsg ? summarizeBilledRows(mine(extractBilledRows(billedMsg.html))) : null
+    return {
+      dailyBookedCount: bookingRows ? bookingRows.length : null,
+      dailyBookedValue: bookingRows ? bookingRows.reduce((sum, r) => sum + r.value, 0) : null,
+      dailyBilledCount: billed ? billed.count : null,
+      dailyBilledValue: billed ? billed.value : null,
+    }
+  } catch (err) {
+    console.error(`[sales-rep-daily-report] failed to fetch daily booked/billed for salesperson ${repKey}:`, err.message)
+    return { ...empty, unavailable: true }
+  }
+}
+
+// The doctors-only version (DOCTORS_ONLY_REPS): no sales bar, the new
+// doctors bar against the month's target, today's booked/billed under his
+// name in Evident, and new doctors today against the weekly target. His new
+// doctors come from frederickNewDoctors; when that can't be known the report
+// is marked unavailable, so the real send stops rather than show a guess.
+async function buildDoctorsOnlyReportHtml(repName, repEmail, dateStr, status, { test = false, dateLabel } = {}) {
+  const rep = DOCTORS_ONLY_REPS[repEmail]
+  const counts = doctorsOnlyCounts(await frederickNewDoctors(dateStr), dateStr)
+  const doctorsGoal = counts.month === null ? null : {
+    target: rep.monthTarget,
+    current_value: counts.month,
+    progress_pct: Math.min(Math.round((counts.month / rep.monthTarget) * 100), 100),
+  }
+  const day = await computeDailyStatsBySalesperson(rep.key, dateStr)
+  const dailyStats = {
+    ...day,
+    unavailable: day.unavailable || counts.month === null || counts.week === null,
+    dailyNewDoctors: counts.today,
+    doctorsThisWeek: counts.week,
+    weeklyDoctorsTarget: rep.weekTarget,
+    doctorsLeftForWeeklyGoal: counts.week === null ? null : Math.max(rep.weekTarget - counts.week, 0),
+  }
+  const barsGifUrl = doctorsGoal ? await renderGoalBarsGif({ salesGoal: null, doctorsGoal, casesGoal: null, repEmail, dateStr }) : null
+  const html = salesRepDailyReportEmail({
+    repName, dateLabel, dateStr, ...status, test, salesGoal: null, doctorsGoal,
+    daysLeft: businessDaysLeftInMonth(dateStr), barsGifUrl, dailyStats,
+    dailyNote: 'Booked and Billed are the cases with you as the salesperson in Evident.',
+  })
+  return { html, dateLabel, dailyStats }
+}
+
 async function buildDailyReportHtml(repName, repEmail, dateStr, status, { test = false, repId = null } = {}) {
   const dateLabel = new Date(`${dateStr}T12:00:00`).toLocaleDateString('en-US', {
     weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
   })
+  if (DOCTORS_ONLY_REPS[repEmail]) return buildDoctorsOnlyReportHtml(repName, repEmail, dateStr, status, { test, dateLabel })
   const salesGoal = applySalesFromEvidentMtd(
     await computeMonthlySalesGoal(repEmail, dateStr),
     await evidentMtdForRep(repEmail, dateStr, 'billed')
@@ -802,8 +879,8 @@ async function sendRepDailyReportForApproval(rep, dateStr = lastBusinessDayEaste
   return { subject, approveUrl }
 }
 
-// Weekday-morning automated send (jobs/salesRepDailyReport.js) — James and
-// William only. Sends each rep's preview to APPROVER_EMAIL with its own
+// Weekday automated send (jobs/salesRepDailyReport.js) — William and the
+// doctors-only reps (DAILY_REPORT_SEND_EMAILS). Sends each rep's preview to APPROVER_EMAIL with its own
 // "Approve & Send" button (sendRepDailyReportForApproval), never straight
 // to the rep — was sendRepDailyReport() (direct real send) until
 // 2026-09-18; that bypassed the click-to-approve system entirely, same
@@ -812,7 +889,7 @@ async function sendRepDailyReportForApproval(rep, dateStr = lastBusinessDayEaste
 async function sendAllSalesRepDailyReports() {
   const { rows: reps } = await db.query(
     `SELECT id, name, email FROM users WHERE email = ANY($1::text[])`,
-    [DAILY_REPORT_REP_EMAILS]
+    [DAILY_REPORT_SEND_EMAILS]
   )
   const results = []
   for (const rep of reps) {
@@ -843,6 +920,9 @@ module.exports = {
   sendAllSalesRepDailyReports,
   mondayOfWeekEastern,
   DAILY_REPORT_REP_EMAILS,
+  DAILY_REPORT_SEND_EMAILS,
+  DOCTORS_ONLY_REPS,
+  computeDailyStatsBySalesperson,
   REPORT_CC,
   computeRepDailyEvidentStats,
   countNewDoctorsOnDate,
