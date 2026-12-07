@@ -26,6 +26,11 @@ const ALERT_TO = ['media@aimdentallab.com']
 // Buffer needs a little time to fetch the media before the post is due.
 const CREATE_LEAD_MS = 10 * 60 * 1000
 const WITHDRAW_LEAD_MS = 5 * 60 * 1000
+// Buffer's plan caps how many posts a channel can have waiting. A post refused
+// for that is kept as an error with this message and retried every run until
+// a slot frees up (each published post frees one). Any other error stays put.
+const SLOT_LIMIT_ERROR = /Scheduled posts limit reached/i
+const isWaitingForSlot = (row) => row?.status === 'error' && SLOT_LIMIT_ERROR.test(row.error || '')
 
 const keyOf = (postId, platform) => `${postId}|${platform}`
 
@@ -63,7 +68,7 @@ function planActions({ entries, approvedIds, releasedIds, rows, now = Date.now()
     if (!POST_IDS.includes(entry.postId) || typeof entry.text !== 'string' || !hasSafeMedia(entry)) continue
     const row = rows.get(key)
     const approved = approvedIds.has(entry.postId) && releasedIds.has(entry.postId) && !entry.blocked
-    if (approved && (!row || row.status === 'withdrawn') && due - now > CREATE_LEAD_MS) create.push(entry)
+    if (approved && (!row || row.status === 'withdrawn' || isWaitingForSlot(row)) && due - now > CREATE_LEAD_MS) create.push(entry)
   }
   create.splice(MAX_CREATES_PER_RUN)
   for (const row of rows.values()) {
@@ -124,17 +129,22 @@ async function runBufferPublishJob({ source = 'cron' } = {}) {
 
     const queued = []
     const failed = []
+    const waiting = []
+    const existingByKey = new Map(existing.map((r) => [keyOf(r.post_id, r.platform), r]))
     for (const entry of plan.create) {
+      const wasWaiting = isWaitingForSlot(existingByKey.get(keyOf(entry.postId, entry.platform)))
       // Claim the row first, so a second run at the same moment can't queue it
-      // again. A post that was withdrawn and approved again is reclaimed.
+      // again. A post that was withdrawn and approved again is reclaimed, and so
+      // is one still waiting for a free Buffer slot.
       const { rows: claimed } = await db.query(
         `insert into buffer_posts (post_id, platform, due_at, status) values ($1, $2, $3, 'queued')
          on conflict (post_id, platform) do update
            set status = 'queued', buffer_post_id = null, error = null, due_at = excluded.due_at,
                approval_alerted_at = null, updated_at = now()
            where buffer_posts.status = 'withdrawn'
+              or (buffer_posts.status = 'error' and buffer_posts.error ~* $4)
          returning id`,
-        [entry.postId, entry.platform, entry.dueAt]
+        [entry.postId, entry.platform, entry.dueAt, SLOT_LIMIT_ERROR.source]
       )
       if (!claimed.length) continue
       try {
@@ -143,7 +153,9 @@ async function runBufferPublishJob({ source = 'cron' } = {}) {
         queued.push(describe(entry))
       } catch (err) {
         await db.query("update buffer_posts set status = 'error', error = $1, updated_at = now() where id = $2", [err.message.slice(0, 1000), claimed[0].id])
-        failed.push(`${describe(entry)}: ${err.message}`)
+        // A full channel is retried next run; say so once, not every 30 minutes.
+        if (SLOT_LIMIT_ERROR.test(err.message)) { if (!wasWaiting) waiting.push(describe(entry)) }
+        else failed.push(`${describe(entry)}: ${err.message}`)
       }
     }
 
@@ -171,6 +183,12 @@ async function runBufferPublishJob({ source = 'cron' } = {}) {
         ...changed.map((c) => `Still queued, but its approval changed: ${c}. If it should not go out, click "Remove from Buffer" on the approvals page.`),
       ])
     }
+    if (waiting.length) {
+      await alert('Buffer: posts waiting for a free slot', [
+        ...waiting.map((w) => `Waiting: ${w}`),
+        'Your Buffer plan has no free scheduled-post slots on this channel. These are retried every 30 minutes and go in as earlier posts publish; no action needed unless they get close to their date.',
+      ])
+    }
     if (failed.length) {
       await alert('Buffer: posts that need attention', [...failed, 'Failed posts are not retried. Fix the cause, then delete the row from buffer_posts to try again.'])
     }
@@ -192,4 +210,4 @@ function startBufferPublishScheduler() {
   console.log('[buffer-publish] job registered')
 }
 
-module.exports = { startBufferPublishScheduler, runBufferPublishJob, planActions }
+module.exports = { startBufferPublishScheduler, runBufferPublishJob, planActions, isWaitingForSlot }

@@ -199,10 +199,13 @@ router.put('/:postId', rateLimiter({ windowMs: 10 * 60 * 1000, max: 30 }), async
 router.get('/buffer', async (req, res, next) => {
   try {
     const { rows: releases } = await db.query('select * from buffer_releases order by post_id')
-    const { rows: posts } = await db.query('select post_id, platform, status, due_at from buffer_posts order by due_at')
+    const { rows: posts } = await db.query('select post_id, platform, status, error, due_at from buffer_posts order by due_at')
+    // Required here, not at the top: the job imports POST_IDS from this file.
+    const { isWaitingForSlot } = require('../jobs/bufferPublish')
     res.json({
       releases: releases.map((r) => ({ postId: r.post_id, releasedBy: r.released_by, releasedAt: r.released_at })),
-      posts: posts.map((p) => ({ postId: p.post_id, platform: p.platform, status: p.status, dueAt: p.due_at })),
+      // A post retried for a free Buffer slot shows as 'waiting'; the error text itself stays private.
+      posts: posts.map((p) => ({ postId: p.post_id, platform: p.platform, status: isWaitingForSlot(p) ? 'waiting' : p.status, dueAt: p.due_at })),
     })
   } catch (err) {
     next(err)

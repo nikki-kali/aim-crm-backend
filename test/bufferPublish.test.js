@@ -115,3 +115,19 @@ test('signed-in user ids that are uuids are not written to the integer id column
   assert.strictEqual(integerId('12'), 12)
   assert.strictEqual(integerId(undefined), null)
 })
+
+test('a post refused because the Buffer channel is full is retried; other errors are not', () => {
+  const { isWaitingForSlot } = require('../src/jobs/bufferPublish')
+  const approved = new Set(['nov05'])
+  const full = row({ status: 'error', buffer_post_id: null, error: 'Scheduled posts limit reached. You have 10 scheduled posts out of 10 allowed.' })
+  const broken = row({ status: 'error', buffer_post_id: null, error: 'Buffer API 401: Access token is not valid' })
+  assert.strictEqual(isWaitingForSlot(full), true)
+  assert.strictEqual(isWaitingForSlot(broken), false)
+  assert.strictEqual(isWaitingForSlot(row()), false)
+  assert.strictEqual(planActions({ entries: [entry()], approvedIds: approved, rows: new Map([['nov05|instagram', full]]), now: NOW }).create.length, 1)
+  assert.strictEqual(planActions({ entries: [entry()], approvedIds: approved, rows: new Map([['nov05|instagram', broken]]), now: NOW }).create.length, 0)
+  // Still never too close to the due time, and never without a release.
+  const soon = Date.parse('2026-11-05T17:25:00Z')
+  assert.strictEqual(planActions({ entries: [entry()], approvedIds: approved, rows: new Map([['nov05|instagram', full]]), now: soon }).create.length, 0)
+  assert.strictEqual(planActions({ entries: [entry()], approvedIds: approved, releasedIds: new Set(), rows: new Map([['nov05|instagram', full]]), now: NOW }).create.length, 0)
+})
