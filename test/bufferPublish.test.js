@@ -131,3 +131,16 @@ test('a post refused because the Buffer channel is full is retried; other errors
   assert.strictEqual(planActions({ entries: [entry()], approvedIds: approved, rows: new Map([['nov05|instagram', full]]), now: soon }).create.length, 0)
   assert.strictEqual(planActions({ entries: [entry()], approvedIds: approved, releasedIds: new Set(), rows: new Map([['nov05|instagram', full]]), now: NOW }).create.length, 0)
 })
+
+test('slot-limit retries match only Buffer\'s own message and never crowd out new posts', () => {
+  const { isWaitingForSlot } = require('../src/jobs/bufferPublish')
+  assert.strictEqual(isWaitingForSlot(row({ status: 'error', error: 'Buffer API 400: invalid text "Scheduled posts limit reached"' })), false)
+  const waitingRows = ['nov04', 'nov05', 'nov06', 'nov07', 'nov09', 'nov10'].flatMap((postId) => ['instagram', 'linkedin', 'youtube'].map((platform) =>
+    [`${postId}|${platform}`, row({ post_id: postId, platform, status: 'error', buffer_post_id: null, error: 'Scheduled posts limit reached. You have 10 scheduled posts out of 10 allowed.' })]))
+  const old = waitingRows.map(([k]) => { const [postId, platform] = k.split('|'); return entry({ postId, platform, title: 'T' }) })
+  const fresh = entry({ postId: 'nov13', platform: 'linkedin', dueAt: '2026-11-13T12:30:00.000Z' })
+  const ids = new Set([...old.map((e) => e.postId), 'nov13'])
+  const plan = planActions({ entries: [...old, fresh], approvedIds: ids, rows: new Map(waitingRows), now: NOW })
+  assert.strictEqual(plan.create.length, 15)
+  assert.strictEqual(plan.create[0].postId, 'nov13')
+})

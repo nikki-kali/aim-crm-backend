@@ -29,7 +29,12 @@ const WITHDRAW_LEAD_MS = 5 * 60 * 1000
 // Buffer's plan caps how many posts a channel can have waiting. A post refused
 // for that is kept as an error with this message and retried every run until
 // a slot frees up (each published post frees one). Any other error stays put.
-const SLOT_LIMIT_ERROR = /Scheduled posts limit reached/i
+// Anchored to the start, which is how Buffer's message begins, so an error that
+// merely quotes this phrase (e.g. echoing a caption) is never mistaken for it,
+// and the 1000-character stored copy matches exactly as the live message does.
+const SLOT_LIMIT_ERROR = /^Scheduled posts limit reached\b/i
+// The same test for Postgres (~*), whose word boundary is \y, not \b.
+const SLOT_LIMIT_ERROR_PG = '^Scheduled posts limit reached\\y'
 const isWaitingForSlot = (row) => row?.status === 'error' && SLOT_LIMIT_ERROR.test(row.error || '')
 
 const keyOf = (postId, platform) => `${postId}|${platform}`
@@ -70,6 +75,10 @@ function planActions({ entries, approvedIds, releasedIds, rows, now = Date.now()
     const approved = approvedIds.has(entry.postId) && releasedIds.has(entry.postId) && !entry.blocked
     if (approved && (!row || row.status === 'withdrawn' || isWaitingForSlot(row)) && due - now > CREATE_LEAD_MS) create.push(entry)
   }
+  // Posts not yet tried go before ones waiting for a free slot, so retries can
+  // never use up the run's cap ahead of new posts (sort is stable: date order kept).
+  const retrying = (e) => (isWaitingForSlot(rows.get(keyOf(e.postId, e.platform))) ? 1 : 0)
+  create.sort((a, b) => retrying(a) - retrying(b))
   create.splice(MAX_CREATES_PER_RUN)
   for (const row of rows.values()) {
     if (row.status !== 'queued' || !row.buffer_post_id) continue
@@ -144,7 +153,7 @@ async function runBufferPublishJob({ source = 'cron' } = {}) {
            where buffer_posts.status = 'withdrawn'
               or (buffer_posts.status = 'error' and buffer_posts.error ~* $4)
          returning id`,
-        [entry.postId, entry.platform, entry.dueAt, SLOT_LIMIT_ERROR.source]
+        [entry.postId, entry.platform, entry.dueAt, SLOT_LIMIT_ERROR_PG]
       )
       if (!claimed.length) continue
       try {
