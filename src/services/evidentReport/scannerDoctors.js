@@ -33,7 +33,8 @@ const SCANNER_DOCTORS = [
   { code: 'KH2291', codes: ['KH2291', 'KH2217', 'KH2290'], name: 'Harbor Dental (Dr. Tran, Dr. Husney, main account)', rep: null },
   { code: 'KH2248', name: 'Adler Dental Group', rep: null },
   // Added 2026-12-04 (Nadine): Dr. Patel, Riverside Dental, has a scanner.
-  { code: 'KH2193', name: 'Riverside Dental (Dr. Patel)', rep: null },
+  // Yoel Klein is the rep (Nadine, 2026-12-07).
+  { code: 'KH2193', name: 'Riverside Dental (Dr. Patel)', rep: 'Yoel Klein' },
 ]
 
 // Customer code -> number value per column, from a table whose first column

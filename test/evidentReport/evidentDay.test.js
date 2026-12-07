@@ -256,6 +256,7 @@ test('Scanner doctors: MTD from MTD Booked Daily Update, the day from Daily Book
   const rows = scannerDoctorRows(mtd, daily)
   assert.equal(rows.length, 10)
   assert.equal(rows.find((r) => r.code === 'KH2193').name, 'Riverside Dental (Dr. Patel)', 'Dr. Patel has a scanner (Nadine, 4 Dec)')
+  assert.equal(rows.find((r) => r.code === 'KH2193').rep, 'Yoel Klein', 'Yoel Klein is his rep (Nadine, 7 Dec)')
   assert.deepEqual(rows[0], { code: 'A1304', name: 'Dr. Ehab Samaan', rep: 'William', todayCases: 1, todayValue: 65, mtdValue: 780 })
   assert.equal(rows[1].code, 'KH2216')
   assert.equal(rows[1].todayCases, 0)
