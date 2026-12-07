@@ -20,7 +20,7 @@ const POST_IDS = [
   // November 2026 posts (Marketing OS src/data/novemberApprovals.js)
   'nov03', 'nov04', 'nov05', 'nov06', 'nov07', 'nov09', 'nov10', 'nov11', 'nov12', 'nov13', 'nov14', 'nov16', 'nov17', 'nov19', 'nov20', 'nov21', 'nov25', 'nov27',
   // December 2026 posts (Marketing OS src/data/decemberApprovals.js)
-  'dec01', 'dec02', 'dec03', 'dec04', 'dec08', 'dec09', 'dec10', 'dec11', 'dec14', 'dec15', 'dec16', 'dec17', 'dec18', 'dec21', 'dec22', 'dec23', 'dec24', 'dec28', 'dec29', 'dec30', 'dec31',
+  'dec01', 'dec02', 'dec03', 'dec04', 'dec07', 'dec08', 'dec09', 'dec10', 'dec11', 'dec14', 'dec15', 'dec16', 'dec17', 'dec18', 'dec21', 'dec22', 'dec23', 'dec24', 'dec28', 'dec29', 'dec30', 'dec31',
   // How-to video, send and track a case (also in decemberApprovals.js)
   'howto-vertical', 'howto-horizontal',
   // GNYDM 2026 email campaign (Marketing OS src/data/emailApprovals.js, page /email-approvals)
