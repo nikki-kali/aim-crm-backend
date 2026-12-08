@@ -89,28 +89,49 @@ const evidentOn = () => process.env.TRACK_CASE_EVIDENT_ENABLED === 'true'
 // unset the signature is made with an empty key and anyone could forge one.
 const codeProofsTrusted = () => (process.env.EMAIL_VERIFICATION_SECRET || '').length >= 16
 
-// Site-wide cap on failed code lookups, on top of the per-computer limit, so
-// many computers together can't work through codes. Past FAILED_LOOKUP_MAX
-// misses in 10 minutes, networks that have missed recently are turned away
-// (so a flood of guesses doesn't lock out doctors opening a real link); past
-// FAILED_LOOKUP_HARD_MAX, every code lookup is, whoever asks. Addresses are
-// grouped by network (IPv4 /24, IPv6 /64) so one network counts once.
-// req.ip is reliable here: app.js trusts only Render's one proxy hop.
+// Site-wide cap on failed code lookups, on top of the per-computer limit.
+// Past FAILED_LOOKUP_MAX misses in 10 minutes, networks that have missed
+// recently are turned away, while doctors on other networks still get in.
+// There is deliberately no "refuse everyone" ceiling: that would let anyone
+// switch tracking off for all doctors, and with 10-character codes (about
+// 10^15) guessing one stays impractical without it. Addresses are grouped by
+// network (IPv4 /24, IPv6 /64) so one network counts once. req.ip is
+// reliable here: app.js trusts only Render's one proxy hop.
+const net = require('net')
 const FAILED_LOOKUP_WINDOW_MS = 10 * 60 * 1000
 const FAILED_LOOKUP_MAX = 200
-const FAILED_LOOKUP_HARD_MAX = 1000
 const failedLookups = [] // { t, net }
+
+// The 8 groups of an IPv6 address, written out in full ("2001:db8::1" ->
+// 2001:0db8:0000:...:0001), or null.
+function ipv6Groups(a) {
+  const addr = a.split('%')[0]
+  if (net.isIPv6(addr) !== true) return null
+  let text = addr
+  const v4 = text.match(/(\d+\.\d+\.\d+\.\d+)$/)
+  if (v4) {
+    const [p, q, r, s4] = v4[1].split('.').map(Number)
+    text = text.slice(0, -v4[1].length) + `${((p << 8) | q).toString(16)}:${((r << 8) | s4).toString(16)}`
+  }
+  const [head, tail] = text.includes('::') ? text.split('::') : [text, null]
+  const h = head ? head.split(':') : []
+  const t = tail === null ? [] : (tail ? tail.split(':') : [])
+  const groups = tail === null ? h : [...h, ...Array(8 - h.length - t.length).fill('0'), ...t]
+  return groups.length === 8 ? groups.map((g) => g.toLowerCase().padStart(4, '0')) : null
+}
+
 function networkOf(ip) {
-  const a = String(ip || 'unknown').replace(/^::ffff:/, '')
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(a)) return a.split('.').slice(0, 3).join('.')
-  if (a.includes(':')) return a.split(':').slice(0, 4).join(':')
-  return a
+  const a = String(ip || '').trim()
+  const v4 = a.replace(/^::ffff:/i, '')
+  if (net.isIPv4(v4)) return v4.split('.').slice(0, 3).join('.')
+  const groups = ipv6Groups(a)
+  return groups ? groups.slice(0, 4).join(':') : 'unknown'
 }
 function tooManyFailedLookups(ip, now = Date.now()) {
   while (failedLookups.length && failedLookups[0].t < now - FAILED_LOOKUP_WINDOW_MS) failedLookups.shift()
-  if (failedLookups.length >= FAILED_LOOKUP_HARD_MAX) return true
-  const net = networkOf(ip)
-  return failedLookups.length >= FAILED_LOOKUP_MAX && failedLookups.some((f) => f.net === net)
+  if (failedLookups.length < FAILED_LOOKUP_MAX) return false
+  const n = networkOf(ip)
+  return failedLookups.some((f) => f.net === n)
 }
 const noteFailedLookup = (ip, now = Date.now()) => failedLookups.push({ t: now, net: networkOf(ip) })
 
@@ -258,4 +279,4 @@ router.post(
 
 module.exports = router
 // For tests.
-module.exports.failedLookupCap = { tooManyFailedLookups, noteFailedLookup, networkOf, FAILED_LOOKUP_MAX, FAILED_LOOKUP_HARD_MAX, FAILED_LOOKUP_WINDOW_MS }
+module.exports.failedLookupCap = { tooManyFailedLookups, noteFailedLookup, networkOf, FAILED_LOOKUP_MAX, FAILED_LOOKUP_WINDOW_MS }
