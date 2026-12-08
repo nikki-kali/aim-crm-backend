@@ -1,7 +1,7 @@
 // src/jobs/salesRepDailyReport.js
 const cron = require('node-cron')
 const db = require('../config/db')
-const { sendAllSalesRepDailyReports, sendRepDailyReport, eviSmartReportAvailable, lastBusinessDayEasternDateString, DAILY_REPORT_SEND_EMAILS } = require('../services/salesRepDailyReport')
+const { sendAllSalesRepDailyReports, sendRepDailyReport, eviSmartReportAvailable, lastBusinessDayEasternDateString, DAILY_REPORT_AUTO_SEND_EMAILS } = require('../services/salesRepDailyReport')
 const { claimJobRun, releaseJobRun, todayEt } = require('../services/cronRuns')
 const { isHeld } = require('../services/reportHold')
 const { sendEmail } = require('../services/email')
@@ -84,7 +84,8 @@ async function runSalesRepDailyReportSendJob({ source = 'cron' } = {}) {
   }
   const day = todayEt()
   const dateStr = lastBusinessDayEasternDateString()
-  const { rows: reps } = await db.query(`SELECT id, name, email FROM users WHERE email = ANY($1::text[]) ORDER BY name`, [DAILY_REPORT_SEND_EMAILS])
+  // Only reps whose report sends on its own (Yoel's waits for the approver).
+  const { rows: reps } = await db.query(`SELECT id, name, email FROM users WHERE email = ANY($1::text[]) ORDER BY name`, [DAILY_REPORT_AUTO_SEND_EMAILS])
   const job = (rep) => `sales-rep-daily-report-send:${rep.id}`
   try {
     const { outcome, reps: results } = await deliverRepReports({

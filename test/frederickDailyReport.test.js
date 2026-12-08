@@ -49,8 +49,9 @@ const FRED = 'frederick@aimdentallab.com'
 test('Frederick gets a Daily Sales Report but stays off the dashboard and WhatsApp sales list', () => {
   assert.ok(s.DAILY_REPORT_SEND_EMAILS.includes(FRED))
   assert.ok(!s.DAILY_REPORT_REP_EMAILS.includes(FRED))
-  assert.deepEqual(s.DOCTORS_ONLY_REPS[FRED], { key: 'fred', firstName: 'Frederick', monthTarget: 8, weekTarget: 2 })  // James Delaney was removed 2026-12-04: no report, dashboard goals or WhatsApp card.
-  assert.deepEqual(s.DAILY_REPORT_SEND_EMAILS, ['williama@aimdentallab.com', FRED])
+  assert.deepEqual(s.DOCTORS_ONLY_REPS[FRED], { key: 'fred', firstName: 'Frederick', monthTarget: 8, weekTarget: 2, newDoctorsKey: 'fredNewDoctors' })  // James Delaney was removed 2026-12-04: no report, dashboard goals or WhatsApp card.
+  // Yoel Klein got the same doctors-only report 2026-12-08.
+  assert.deepEqual(s.DAILY_REPORT_SEND_EMAILS, ['williama@aimdentallab.com', FRED, 'yoel@khdentallab.com'])
 })
 
 test('counts: month, week from Monday (into last month), and the day; unknown stays null', () => {

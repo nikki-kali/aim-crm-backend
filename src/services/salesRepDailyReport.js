@@ -1,7 +1,7 @@
 const db = require('../config/db')
 const { sendEmail, salesRepDailyReportEmail } = require('./email')
 const { fetchEvidentEmailsInRange, fetchEviSmartEmails } = require('./evidentReport/gmailFetch')
-const { extractDailyBookedCustomerNames, extractBookingRows, extractBilledRows, parseTable, rowToObj, extractRepColumns, pickEviSmartMessageForDate, extractEviSmartExtras, repKeyFromSalesperson } = require('./evidentReport/parseEvident')
+const { extractDailyBookedCustomerNames, extractBookingRows, extractBilledRows, parseTable, rowToObj, extractRepColumns, pickEviSmartMessageForDate, extractEviSmartExtras, repKeyFromSalesperson, optionalReps, repColumnsTotal } = require('./evidentReport/parseEvident')
 const { computeProgress } = require('./goalProgress')
 const { APPROVER_EMAIL, createApprovalToken, buildApproveUrl, injectApprovalBanner } = require('./reportApproval')
 const { renderGoalBarsGif } = require('./goalBarGifRenderer')
@@ -24,8 +24,8 @@ function repAutoSendLabel() {
 // no WhatsApp card and no dashboard goals for him. His Evident column still
 // counts in company totals (EVIDENT_REP_KEY_BY_EMAIL keeps his key).
 const DAILY_REPORT_REP_EMAILS = ['williama@aimdentallab.com']
-// Yoel is cc'd on both reps' emails for visibility, not sent his own
-// personalized report for his own KH doctors.
+// Yoel is cc'd on the reps' emails for visibility; since 2026-12-08 he also
+// gets his own report (DOCTORS_ONLY_REPS), where he is the recipient, not a cc.
 const REPORT_CC = ['yoel@khdentallab.com', 'execassistant@aimdentallab.com', 'ben@aimdentallab.com', 'jlj7188@gmail.com']
 
 // Maps a rep's CRM email to the key parseEvident.js groups per-rep Evident
@@ -40,11 +40,19 @@ const EVIDENT_REP_KEY_BY_EMAIL = { 'james@aimdentallab.com': 'james', 'williama@
 // doctors-only WhatsApp card, but stay out of DAILY_REPORT_REP_EMAILS, which
 // also drives the leadership dashboard's rep goals and the WhatsApp sales
 // cards. `key` is the rep's key in Evident's Salesperson column.
+// `newDoctorsKey` is where evidentDay.js puts the rep's new doctors.
+// Yoel Klein (user, 2026-12-08): like Frederick's, same goals. His doctors are
+// the ones with him as the salesperson in Evident (Elizabeth to set). His
+// report is previewed to the approver each weekday but not sent automatically
+// (autoSend: false) until the user approves the first one.
 const DOCTORS_ONLY_REPS = {
-  'frederick@aimdentallab.com': { key: 'fred', firstName: 'Frederick', monthTarget: 8, weekTarget: 2 },
+  'frederick@aimdentallab.com': { key: 'fred', firstName: 'Frederick', monthTarget: 8, weekTarget: 2, newDoctorsKey: 'fredNewDoctors' },
+  'yoel@khdentallab.com': { key: 'yoel', firstName: 'Yoel', monthTarget: 8, weekTarget: 2, newDoctorsKey: 'yoelNewDoctors', autoSend: false },
 }
 // Everyone who gets a Daily Sales Report. A rep without a CRM user is skipped.
 const DAILY_REPORT_SEND_EMAILS = [...DAILY_REPORT_REP_EMAILS, ...Object.keys(DOCTORS_ONLY_REPS)]
+// Everyone whose report the 7:05 PM Manila run sends on its own.
+const DAILY_REPORT_AUTO_SEND_EMAILS = DAILY_REPORT_SEND_EMAILS.filter((email) => !(DOCTORS_ONLY_REPS[email] && DOCTORS_ONLY_REPS[email].autoSend === false))
 
 // The exact EXPECTED label parseEvident.js uses for each rep's daily
 // report — used throughout this file to fetch/filter that rep's own
@@ -144,7 +152,7 @@ function pickMtdSource({ exact, eviSmart, older }) {
 }
 
 // Total across every rep plus N/A, for the plausibility check.
-const byRepTotal = (byRep) => (byRep ? byRep.na + byRep.james + byRep.william : null)
+const byRepTotal = repColumnsTotal
 
 // Evident's "MTD Booked Daily Update" once reported $485,192 for a month that
 // had booked about $44,000 (2026-10-08). Returns true when `exact` (today's
@@ -191,7 +199,7 @@ function eviSmartDayFor(dateStr) {
 async function eviSmartRepMtdFor(dateStr, kind) {
   const { totals } = await eviSmartDayFor(dateStr)
   const rep = totals && totals.repMtd && totals.repMtd[kind === 'billed' ? 'billed' : 'booked']
-  return rep ? { na: rep.na, james: rep.james, william: rep.william } : null
+  return rep ? { na: rep.na, james: rep.james, william: rep.william, ...optionalReps(rep) } : null
 }
 
 async function fetchMtdByRepAsOf(dateStr, kind) {
@@ -253,7 +261,7 @@ async function evidentMtdForRep(repEmail, dateStr, kind = 'billed') {
 async function evidentMtdCompanyTotal(dateStr, kind) {
   try {
     const byRep = await fetchMtdByRepAsOf(dateStr, kind)
-    return byRep ? Math.round((byRep.na + byRep.james + byRep.william) * 100) / 100 : null
+    return byRep ? repColumnsTotal(byRep) : null
   } catch (err) {
     console.error(`[sales-rep-daily-report] failed to fetch Evident company MTD ${kind} as of ${dateStr}:`, err.message)
     return null
@@ -340,16 +348,22 @@ async function eviSmartNewDoctorsForRep(repEmail, dateStr) {
   }
 }
 
-// Frederick Zareh's new doctors for the day's report ({ current, previous,
-// source } from evidentDay's fredNewDoctorsFrom), or null when unknown.
-async function frederickNewDoctors(dateStr) {
+// A doctors-only rep's new doctors for the day's report ({ current, previous,
+// source } from evidentDay's fredNewDoctorsFrom / yoelNewDoctorsFrom), or
+// null when unknown.
+async function doctorsOnlyNewDoctors(dateStr, newDoctorsKey) {
   try {
     const { extras } = await eviSmartDayFor(dateStr)
-    return (extras && extras.fredNewDoctors) || null
+    return (extras && extras[newDoctorsKey]) || null
   } catch (err) {
-    console.error('[sales-rep-daily-report] Frederick new doctors lookup failed:', err.message)
+    console.error(`[sales-rep-daily-report] ${newDoctorsKey} lookup failed:`, err.message)
     return null
   }
+}
+
+// Frederick Zareh's (the WhatsApp card reads it too).
+function frederickNewDoctors(dateStr) {
+  return doctorsOnlyNewDoctors(dateStr, 'fredNewDoctors')
 }
 
 async function computeMonthlyDoctorsGoal(repEmail, dateStr) {
@@ -735,9 +749,10 @@ async function computeDailyStatsBySalesperson(repKey, dateStr) {
 // name in Evident, and new doctors today against the weekly target. His new
 // doctors come from frederickNewDoctors; when that can't be known the report
 // is marked unavailable, so the real send stops rather than show a guess.
+// Yoel's the same way, from his own Evident new-doctors email.
 async function buildDoctorsOnlyReportHtml(repName, repEmail, dateStr, status, { test = false, dateLabel } = {}) {
   const rep = DOCTORS_ONLY_REPS[repEmail]
-  const counts = doctorsOnlyCounts(await frederickNewDoctors(dateStr), dateStr)
+  const counts = doctorsOnlyCounts(await doctorsOnlyNewDoctors(dateStr, rep.newDoctorsKey), dateStr)
   const doctorsGoal = counts.month === null ? null : {
     target: rep.monthTarget,
     current_value: counts.month,
@@ -838,9 +853,12 @@ async function sendRepDailyReport(rep, { to, cc = REPORT_CC, test = false, dateS
   if (!test && dailyStats && dailyStats.unavailable) {
     throw Object.assign(new Error(`The day's Evident booked and billed emails for ${dateStr} could not be read just now, so ${rep.name || rep.email}'s report was NOT sent. Nothing went out.`), { code: 'DAY_FIGURES_UNAVAILABLE' })
   }
+  // Yoel is on REPORT_CC; on his own report he is the recipient, not a cc.
+  const recipient = to || rep.email
+  const ccList = (cc || []).filter((addr) => ![].concat(recipient).some((r) => String(r).toLowerCase() === String(addr).toLowerCase()))
   await sendEmail({
-    to: to || rep.email,
-    ...(cc?.length ? { cc } : {}),
+    to: recipient,
+    ...(ccList.length ? { cc: ccList } : {}),
     bcc: ['media@aimdentallab.com'],
     subject: `${test ? 'TEST — ' : ''}Daily Sales Report — ${rep.name || rep.email} — ${dateLabel}`,
     html,
@@ -921,6 +939,7 @@ module.exports = {
   mondayOfWeekEastern,
   DAILY_REPORT_REP_EMAILS,
   DAILY_REPORT_SEND_EMAILS,
+  DAILY_REPORT_AUTO_SEND_EMAILS,
   DOCTORS_ONLY_REPS,
   computeDailyStatsBySalesperson,
   REPORT_CC,
@@ -935,6 +954,7 @@ module.exports = {
   eviSmartNewDoctorNamesForRep,
   eviSmartNewDoctorsForRep,
   frederickNewDoctors,
+  doctorsOnlyNewDoctors,
   eviSmartReportAvailable,
   pickMtdSource,
   summarizeBilledRows,

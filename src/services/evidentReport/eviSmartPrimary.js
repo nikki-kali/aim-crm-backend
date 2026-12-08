@@ -3,7 +3,7 @@
 // report #40 / Customer Activity). Evident's own emails remain the fallback
 // when EviSmart's report is missing, and still supply YTD billed and the
 // per-rep daily rows. Pure functions, no Gmail.
-const { repKeyFromSalesperson } = require('./parseEvident')
+const { repKeyFromSalesperson, optionalReps } = require('./parseEvident')
 
 // Overrides Evident's month-to-date booked and billed (company and per rep)
 // with EviSmart's by-rep table whenever it has one, even when Evident's email
@@ -15,7 +15,7 @@ function applyEviSmartMtdPrimary(agg, eviSmart) {
   const take = (label, kind, totalKey, byRepKey) => {
     if (!rep[kind]) return
     out[totalKey] = rep[kind].company
-    out[byRepKey] = { na: rep[kind].na, james: rep[kind].james, william: rep[kind].william, ...(rep[kind].fred !== undefined ? { fred: rep[kind].fred } : {}) }
+    out[byRepKey] = { na: rep[kind].na, james: rep[kind].james, william: rep[kind].william, ...optionalReps(rep[kind]) }
     out.missing = out.missing.filter((l) => l !== label)
   }
   take('MTD Booked Daily Update', 'booked', 'companyMtdBooked', 'companyMtdBookedByRep')

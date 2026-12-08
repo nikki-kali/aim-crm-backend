@@ -1,0 +1,103 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const s = require('../../src/services/salesRepDailyReport')
+const { groupDoctors, buildYoelFollowupEmail, sendYoelFollowup, FOLLOWUP_RECIPIENTS } = require('../../src/services/yoelDoctorFollowup')
+const { runYoelDoctorFollowupJob, previousBusinessDay } = require('../../src/jobs/yoelDoctorFollowup')
+
+const YOEL = 'yoel@khdentallab.com'
+const AS_OF = '2026-12-07'
+const doctors = [
+  { name: 'DR. ACTIVE', code: 'KH1', lastCase: '2026-12-04', cases30: 3, value30: 450 },
+  { name: 'DR. EDGE', code: 'KH2', lastCase: '2026-11-07', cases30: 0, value30: 0 }, // exactly 30 days: not active
+  { name: 'DR. QUIET', code: 'KH3', lastCase: '2026-09-01', cases30: 0, value30: 0 },
+  { name: 'DR. <NONE>', code: null, lastCase: null, cases30: 0, value30: 0 },
+]
+
+test("Yoel gets Frederick's doctors-only report, as recipient, previewed but not yet sent on its own", () => {
+  assert.deepEqual(s.DOCTORS_ONLY_REPS[YOEL], { key: 'yoel', firstName: 'Yoel', monthTarget: 8, weekTarget: 2, newDoctorsKey: 'yoelNewDoctors', autoSend: false })
+  assert.ok(s.DAILY_REPORT_SEND_EMAILS.includes(YOEL))
+  assert.ok(!s.DAILY_REPORT_AUTO_SEND_EMAILS.includes(YOEL))
+  assert.deepEqual(s.DAILY_REPORT_AUTO_SEND_EMAILS, ['williama@aimdentallab.com', 'frederick@aimdentallab.com'])
+})
+
+test('doctors split into doing business (case in the last 30 days), not sending, and no case yet', () => {
+  const g = groupDoctors(doctors, AS_OF)
+  assert.deepEqual(g.active.map((d) => d.name), ['DR. ACTIVE'])
+  assert.deepEqual(g.quiet.map((d) => [d.name, d.daysSince]), [['DR. EDGE', 30], ['DR. QUIET', 97]])
+  assert.deepEqual(g.never.map((d) => d.name), ['DR. <NONE>'])
+})
+
+test('the email shows the counts and each group, and escapes names', () => {
+  const { subject, html, counts } = buildYoelFollowupEmail(doctors, AS_OF)
+  assert.equal(subject, "Yoel's Doctors: Who's Sending Cases - Monday, December 7, 2026")
+  assert.deepEqual(counts, { total: 4, active: 1, quiet: 2, never: 1 })
+  assert.match(html, /<b>1 of 4<\/b> doctors sent a case in the last 30 days/)
+  assert.match(html, /\$450/)
+  assert.match(html, /DR\. &lt;NONE&gt;/)
+  assert.ok(!html.includes('DR. <NONE>'))
+})
+
+test('the real send goes to Ben, cc Yoel and Elizabeth, bcc media@; a preview only to whoever is given', async () => {
+  const sent = []
+  const send = async (m) => { sent.push(m) }
+  const fetch = async () => doctors
+  await sendYoelFollowup(AS_OF, { fetch, send })
+  assert.deepEqual([sent[0].to, sent[0].cc, sent[0].bcc], [FOLLOWUP_RECIPIENTS.to, FOLLOWUP_RECIPIENTS.cc, FOLLOWUP_RECIPIENTS.bcc])
+  assert.deepEqual(FOLLOWUP_RECIPIENTS, { to: ['ben@aimdentallab.com'], cc: ['yoel@khdentallab.com', 'execassistant@aimdentallab.com'], bcc: ['media@aimdentallab.com'] })
+  await sendYoelFollowup(AS_OF, { fetch, send, to: ['me@example.com'], test: true })
+  assert.deepEqual(sent[1].to, ['me@example.com'])
+  assert.equal('cc' in sent[1] || 'bcc' in sent[1], false)
+  assert.match(sent[1].subject, /^PREVIEW - /)
+})
+
+test('no doctors assigned to Yoel: nothing is sent', async () => {
+  const sent = []
+  const r = await sendYoelFollowup(AS_OF, { fetch: async () => [], send: async (m) => sent.push(m) })
+  assert.equal(r.sent, false)
+  assert.equal(sent.length, 0)
+})
+
+test('the follow-up covers the business day before (Monday covers Friday)', () => {
+  assert.equal(previousBusinessDay('2026-12-07'), '2026-12-04')
+  assert.equal(previousBusinessDay('2026-12-09'), '2026-12-08')
+})
+
+function jobDeps(sendResult = { sent: true, subject: 's', counts: {} }) {
+  const calls = { claims: [], released: [], sends: [], alerts: [] }
+  return {
+    calls,
+    claim: async (job, day) => { calls.claims.push([job, day]); return true },
+    release: async (job, day) => { calls.released.push([job, day]) },
+    send: async (asOf) => { calls.sends.push(asOf); if (sendResult instanceof Error) throw sendResult; return sendResult },
+    alertApprover: async (t) => { calls.alerts.push(t) },
+  }
+}
+
+test('the job sends only on Monday, Wednesday and Friday (New York)', async () => {
+  for (const [day, expected] of [['2026-12-07', 'sent'], ['2026-12-08', 'not-a-send-day'], ['2026-12-09', 'sent'], ['2026-12-11', 'sent'], ['2026-12-12', 'not-a-send-day']]) {
+    const d = jobDeps()
+    assert.equal(await runYoelDoctorFollowupJob({ today: day, ...d }), expected, day)
+  }
+  const d = jobDeps()
+  await runYoelDoctorFollowupJob({ today: '2026-12-07', ...d })
+  assert.deepEqual(d.calls.sends, ['2026-12-04'])
+  assert.deepEqual(d.calls.claims, [['yoel-doctor-followup', '2026-12-07']])
+})
+
+test('a skipped or failed send frees the day and tells the approver', async () => {
+  const skipped = jobDeps({ sent: false, reason: 'Yoel has no doctors in the CRM yet' })
+  assert.equal(await runYoelDoctorFollowupJob({ today: '2026-12-09', ...skipped }), 'not-sent')
+  assert.deepEqual(skipped.calls.released, [['yoel-doctor-followup', '2026-12-09']])
+  assert.match(skipped.calls.alerts[0], /no doctors/)
+  const failed = jobDeps(new Error('smtp down'))
+  assert.equal(await runYoelDoctorFollowupJob({ today: '2026-12-09', ...failed }), 'failed')
+  assert.equal(failed.calls.released.length, 1)
+  assert.match(failed.calls.alerts[0], /smtp down/)
+})
+
+test('already sent today: no second send', async () => {
+  const d = jobDeps()
+  d.claim = async () => false
+  assert.equal(await runYoelDoctorFollowupJob({ today: '2026-12-09', ...d }), 'already-ran')
+  assert.equal(d.calls.sends.length, 0)
+})

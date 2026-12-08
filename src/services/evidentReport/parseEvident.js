@@ -131,6 +131,9 @@ function repKeyFromSalesperson(salesperson) {
   // Frederick Zareh, new sales rep (Ben, 2026-11-23). Evident may label him
   // "Zareh, Frederick", "Frederick Zareh" or "Fred Zareh".
   if (/\bzare[h]?\b/i.test(String(salesperson || '')) || first === 'fred' || first === 'frederick') return 'fred';
+  // Yoel Klein, sales rep (user, 2026-12-08). Evident may label him
+  // "Klein, Yoel", "Yoel Klein" or just "yoel".
+  if (/\bklein\b/i.test(String(salesperson || '')) || first === 'yoel') return 'yoel';
   return null;
 }
 
@@ -204,10 +207,32 @@ function extractRepColumns(headers, totalsRow) {
   const jamesCol = findCol(headers, 'Delaney');
   const williamCol = findCol(headers, 'Alexander');
   const fredCol = findCol(headers, 'Zare');
-  if (!naCol && !jamesCol && !williamCol && !fredCol) return null;
+  const yoelCol = findCol(headers, 'Klein');
+  if (!naCol && !jamesCol && !williamCol && !fredCol && !yoelCol) return null;
   const val = (col) => (col ? toNum(totalsRow[col]) : 0);
-  // Frederick's figure is only present once Evident has a column for him.
-  return { na: val(naCol), james: val(jamesCol), william: val(williamCol), ...(fredCol ? { fred: val(fredCol) } : {}) };
+  // Frederick's and Yoel's figures are only present once Evident has a column for them.
+  return { na: val(naCol), james: val(jamesCol), william: val(williamCol), ...(fredCol ? { fred: val(fredCol) } : {}), ...(yoelCol ? { yoel: val(yoelCol) } : {}) };
+}
+
+// Reps that only appear once Evident has a column for them (Frederick from
+// 2026-11-23, Yoel from 2026-12-08), as [key, header text].
+const OPTIONAL_REP_COLUMNS = [['fred', 'Zare'], ['yoel', 'Klein']];
+
+// The optional reps' figures present in a by-rep object, for copying it.
+function optionalReps(byRep) {
+  const out = {};
+  for (const [key] of OPTIONAL_REP_COLUMNS) if (byRep && byRep[key] !== undefined) out[key] = byRep[key];
+  return out;
+}
+
+// Company total of a by-rep object: every rep column plus N/A. Used to add up
+// only na + james + william, so once Evident moved accounts to Frederick or
+// Yoel their share silently dropped out of the company figure.
+function repColumnsTotal(byRep) {
+  if (!byRep) return null;
+  const sum = ['na', 'james', 'william', ...OPTIONAL_REP_COLUMNS.map(([key]) => key)]
+    .reduce((n, key) => n + (Number(byRep[key]) || 0), 0);
+  return Math.round(sum * 100) / 100;
 }
 
 // Reads the "Totals" table from a real "EviSmart Daily Sales Report"
@@ -810,4 +835,4 @@ function parseAndAggregate(messages, { runDate } = {}) {
   };
 }
 
-module.exports = { emailMonthMatches, extractEviSmartExtras, pickEviSmartMessageForDate, parseAndAggregate, parseTable, classify, toNum, findCol, rowToObj, extractDailyBookedCustomerNames, extractCaseTotals, extractBookingRows, extractBilledRows, extractRepColumns, extractEviSmartTotals, extractEviSmartRepMtd, applyEviSmartMtdFallback, eviSmartSubjectDate, pickEviSmartForDate, repKeyFromSalesperson, applyEmailMtdTotals };
+module.exports = { emailMonthMatches, extractEviSmartExtras, pickEviSmartMessageForDate, parseAndAggregate, parseTable, classify, toNum, findCol, rowToObj, extractDailyBookedCustomerNames, extractCaseTotals, extractBookingRows, extractBilledRows, extractRepColumns, OPTIONAL_REP_COLUMNS, optionalReps, repColumnsTotal, extractEviSmartTotals, extractEviSmartRepMtd, applyEviSmartMtdFallback, eviSmartSubjectDate, pickEviSmartForDate, repKeyFromSalesperson, applyEmailMtdTotals };

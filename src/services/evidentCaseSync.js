@@ -14,7 +14,7 @@
 // planEvidentDay() decides every change from the emails and the CRM's current
 // cases (pure), applyEvidentPlan() writes them.
 const db = require('../config/db')
-const { parseTable } = require('./evidentReport/parseEvident')
+const { parseTable, repKeyFromSalesperson } = require('./evidentReport/parseEvident')
 const { fetchEvidentEmailsInRange, isVerifiedEvident } = require('./evidentReport/gmailFetch')
 const { normalizeDoctorName, resolveRepId, isTestAccount, gmailDateBounds } = require('./evidentCrmSync')
 const { syncClientRevenue } = require('./clientRevenue')
@@ -58,6 +58,12 @@ const HISTORY_LOADED_THROUGH = '2026-11-25'
 // closes only a handful: a case sent that day shows in Cases Sent Today.)
 const MIN_OPEN_SHARE = 0.9
 const MAX_CLOSURES_PER_DAY = 75
+
+// Reps whose doctors the sync files under them when a new case shows them as
+// the salesperson and the doctor has no rep in the CRM yet (never moves a
+// doctor from one rep to another). Yoel Klein (user, 2026-12-08): his Daily
+// Sales Report and Ben's follow-up list read his doctors from the CRM.
+const ASSIGN_UNASSIGNED_TO = new Set(['yoel'])
 
 const num = (s) => {
   const n = parseFloat(String(s == null ? '' : s).replace(/[,$]/g, '').trim())
@@ -240,6 +246,13 @@ async function applyEvidentPlan(plan, { rollback = false } = {}) {
            VALUES ($1,$2,0,0,$3,$4,NOW(),NOW())`,
           [clientName, brandFromCode(r.code), await resolveRepId(r.salesperson), r.code || null])
         out.newClients.push(`${r.code} ${clientName}`)
+      } else if (ASSIGN_UNASSIGNED_TO.has(repKeyFromSalesperson(r.salesperson))) {
+        const repId = await resolveRepId(r.salesperson)
+        if (repId) {
+          const { rowCount } = await client.query(
+            'UPDATE clients SET assigned_to = $1, updated_at = NOW() WHERE doctor_name = $2 AND assigned_to IS NULL', [repId, clientName])
+          if (rowCount) (out.assignedClients = out.assignedClients || []).push(`${r.code} ${clientName}`)
+        }
       }
       const value = r.value || 0
       const { rows } = await client.query(

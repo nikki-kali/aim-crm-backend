@@ -559,6 +559,19 @@ router.post('/booked-wip-summary/preview', auth, requireAdmin, async (req, res, 
   } catch (err) { next(err) }
 })
 
+// POST /api/reports/yoel-followup/preview — admin-only. Emails APPROVER_EMAIL
+// (only) the Monday/Wednesday/Friday follow-up on Yoel's doctors, marked
+// PREVIEW, as of the last business day. The real send to Ben is the
+// yoel-doctor-followup cron job.
+router.post('/yoel-followup/preview', auth, requireAdmin, async (req, res, next) => {
+  try {
+    const { sendYoelFollowup } = require('../services/yoelDoctorFollowup')
+    const result = await sendYoelFollowup(lastBusinessDayEasternDateString(), { to: [APPROVER_EMAIL], test: true })
+    if (!result.sent) return res.status(409).json({ error: `Preview not sent: ${result.reason}` })
+    res.json({ success: true, message: `Preview sent to ${APPROVER_EMAIL}.`, subject: result.subject, counts: result.counts })
+  } catch (err) { next(err) }
+})
+
 // POST /api/reports/sales-rep-daily-report/send-for-approval — admin-only,
 // body: { rep_id }. Same approval-button flow as above, for one rep's
 // Daily Sales Report.

@@ -8,6 +8,7 @@ const { runContentApprovalFollowupJob } = require('../jobs/contentApprovalFollow
 const { runShotListJob } = require('../jobs/shotLists')
 const { runBufferPublishJob } = require('../jobs/bufferPublish')
 const { runBookedWipSummaryJob } = require('../jobs/bookedWipSummary')
+const { runYoelDoctorFollowupJob } = require('../jobs/yoelDoctorFollowup')
 const { checkEvidentEmails, buildMissingEmailsAlert } = require('../services/evidentReport/emailCheck')
 const { fetchEviSmartHeaders } = require('../services/evidentReport/gmailFetch')
 const { sendEmail } = require('../services/email')
@@ -33,6 +34,7 @@ const JOBS = {
   'shot-list': runShotListJob,
   'buffer-publish': runBufferPublishJob,
   'booked-wip-summary': runBookedWipSummaryJob,
+  'yoel-doctor-followup': runYoelDoctorFollowupJob,
 }
 
 function isAuthorized(provided, secret) {

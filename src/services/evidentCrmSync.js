@@ -18,6 +18,9 @@ function normalizeDoctorName(name) {
 const SALESPERSON_TO_REP_EMAIL = {
   james: 'james@aimdentallab.com',
   william: 'williama@aimdentallab.com',
+  // Yoel Klein (user, 2026-12-08): his doctors are the ones Evident lists
+  // with him as the salesperson.
+  yoel: 'yoel@khdentallab.com',
 }
 
 // Resolves an Evident "Salesperson" cell to a real users.id, or null for

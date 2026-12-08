@@ -12,7 +12,7 @@
 // to "MTD Booked Daily Update" / "Daily MTD (Total) Billed" (Mon-Thu); new
 // doctors from "New Doctors - James/William". Never reads the "Case Number"
 // column: Evident puts patient names there.
-const { parseAndAggregate, parseTable, findCol, rowToObj, toNum } = require('./parseEvident')
+const { parseAndAggregate, parseTable, findCol, rowToObj, toNum, optionalReps } = require('./parseEvident')
 const { scannerDoctorRows } = require('./scannerDoctors')
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
@@ -49,10 +49,11 @@ function parseLastMonthVsMtd(html, runDate, kind) {
   const jamesCol = findCol(headers, 'Delaney')
   const williamCol = findCol(headers, 'Alexander')
   const fredCol = findCol(headers, 'Zare')
+  const yoelCol = findCol(headers, 'Klein')
   const read = (obj) => ({
     value: toNum(obj[valueCol]),
     count: countCol ? toNum(obj[countCol]) : null,
-    byRep: { na: naCol ? toNum(obj[naCol]) : 0, james: jamesCol ? toNum(obj[jamesCol]) : 0, william: williamCol ? toNum(obj[williamCol]) : 0, ...(fredCol ? { fred: toNum(obj[fredCol]) } : {}) },
+    byRep: { na: naCol ? toNum(obj[naCol]) : 0, james: jamesCol ? toNum(obj[jamesCol]) : 0, william: williamCol ? toNum(obj[williamCol]) : 0, ...(fredCol ? { fred: toNum(obj[fredCol]) } : {}), ...(yoelCol ? { yoel: toNum(obj[yoelCol]) } : {}) },
   })
   let last = null
   let current = null
@@ -131,12 +132,23 @@ function parseNewDoctors(html, runDate) {
 // so no new doctor (previous month too, unless it was last year). Anything
 // else is null (unknown, shown as a dash). { current, previous, source }.
 function fredNewDoctorsFrom(day, runDate) {
-  const report = pickEmail(day, /^New Doctors\s*-\s*(Fred|Zare)/i)
+  return doctorsOnlyNewDoctorsFrom(day, runDate, { subject: /^New Doctors\s*-\s*(Fred|Zare)/i, ytdColumn: 'Zare' })
+}
+
+// Yoel Klein's new doctors (user, 2026-12-08: a report like Frederick's, same
+// goals), from a "New Doctors - Yoel" email once Evident sends one; the same
+// "YTD Booked Cases - Nadine" zero check, on a "Klein" column.
+function yoelNewDoctorsFrom(day, runDate) {
+  return doctorsOnlyNewDoctorsFrom(day, runDate, { subject: /^New Doctors\s*-\s*(Yoel|Klein)/i, ytdColumn: 'Klein' })
+}
+
+function doctorsOnlyNewDoctorsFrom(day, runDate, { subject, ytdColumn }) {
+  const report = pickEmail(day, subject)
   const parsed = report ? parseNewDoctors(report.html, runDate) : null
   if (parsed) return { ...parsed, source: 'report' }
   const ytd = pickEmail(day, /^YTD Booked Cases\s*-\s*Nadine/i)
   const table = ytd ? parseTable(ytd.html || '') : null
-  if (!table || !findCol(table.headers, 'Sales Value (Total)') || findCol(table.headers, 'Zare')) return null
+  if (!table || !findCol(table.headers, 'Sales Value (Total)') || findCol(table.headers, ytdColumn)) return null
   return { current: [], previous: runDate.slice(5, 7) === '01' ? null : [], source: 'noBookings' }
 }
 
@@ -226,6 +238,7 @@ function parseArrivalsByDay(html) {
   const jamesCol = findCol(headers, 'Delaney')
   const williamCol = findCol(headers, 'Alexander')
   const fredCol = findCol(headers, 'Zare')
+  const yoelCol = findCol(headers, 'Klein')
   const out = []
   for (const row of rows) {
     const obj = rowToObj(headers, row)
@@ -235,7 +248,7 @@ function parseArrivalsByDay(html) {
       date,
       count: countCol ? toNum(obj[countCol]) : null,
       value: toNum(obj[valueCol]),
-      byRep: { na: naCol ? toNum(obj[naCol]) : 0, james: jamesCol ? toNum(obj[jamesCol]) : 0, william: williamCol ? toNum(obj[williamCol]) : 0, ...(fredCol ? { fred: toNum(obj[fredCol]) } : {}) },
+      byRep: { na: naCol ? toNum(obj[naCol]) : 0, james: jamesCol ? toNum(obj[jamesCol]) : 0, william: williamCol ? toNum(obj[williamCol]) : 0, ...(fredCol ? { fred: toNum(obj[fredCol]) } : {}), ...(yoelCol ? { yoel: toNum(obj[yoelCol]) } : {}) },
     })
   }
   return out
@@ -262,7 +275,7 @@ function arrivalsFor(messages, runDate) {
       mtd: {
         count: month.every((r) => r.count !== null) ? month.reduce((t, r) => t + r.count, 0) : null,
         value: sum((r) => r.value),
-        byRep: { na: sum((r) => r.byRep.na), james: sum((r) => r.byRep.james), william: sum((r) => r.byRep.william), ...(month.some((r) => r.byRep.fred !== undefined) ? { fred: sum((r) => r.byRep.fred) } : {}) },
+        byRep: { na: sum((r) => r.byRep.na), james: sum((r) => r.byRep.james), william: sum((r) => r.byRep.william), ...(month.some((r) => r.byRep.fred !== undefined) ? { fred: sum((r) => r.byRep.fred) } : {}), ...(month.some((r) => r.byRep.yoel !== undefined) ? { yoel: sum((r) => r.byRep.yoel) } : {}) },
       },
     }
   }
@@ -297,7 +310,7 @@ function buildEvidentDay(messages, runDate, arrivalsMessages = []) {
 
   if (!has('Daily Booking Report - Nadine') || !has('Daily Billed Report - Nadine') || (!mtdBooked && !mtdBilled)) return null
 
-  const rep = (m) => (m ? { james: m.james, william: m.william, ...(m.fred !== undefined ? { fred: m.fred } : {}), na: m.na, company: m.company } : null)
+  const rep = (m) => (m ? { james: m.james, william: m.william, ...optionalReps(m), na: m.na, company: m.company } : null)
   const totals = {
     dailyBookedCount: agg.companyDailyBookedCount,
     dailyBookedValue: agg.companyDailyBooked,
@@ -330,6 +343,7 @@ function buildEvidentDay(messages, runDate, arrivalsMessages = []) {
     newDoctors: nj && nw ? { james: nj.current, william: nw.current } : null,
     newDoctorsPrevMonth: nj && nw ? { james: nj.previous, william: nw.previous } : null,
     fredNewDoctors: fredNewDoctorsFrom(day, runDate),
+    yoelNewDoctors: yoelNewDoctorsFrom(day, runDate),
   }
   const arrivals = arrivalsFor(arrivalsMessages, runDate)
   if (arrivals) {
@@ -343,4 +357,4 @@ function buildEvidentDay(messages, runDate, arrivalsMessages = []) {
   return { totals, extras }
 }
 
-module.exports = { ARRIVALS_SUBJECT, isoFromCell, parseArrivalsByDay, arrivalsFor, NEW_DOCTOR_COUNTED_FROM, doctorDisplayName, buildEvidentDay, parseLastMonthVsMtd, parseNewDoctors, fredNewDoctorsFrom, doctorsOnlyCounts, dailyCustomersFrom, monthIndexFromCell }
+module.exports = { ARRIVALS_SUBJECT, isoFromCell, parseArrivalsByDay, arrivalsFor, NEW_DOCTOR_COUNTED_FROM, doctorDisplayName, buildEvidentDay, parseLastMonthVsMtd, parseNewDoctors, fredNewDoctorsFrom, yoelNewDoctorsFrom, doctorsOnlyCounts, dailyCustomersFrom, monthIndexFromCell }
