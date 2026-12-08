@@ -31,30 +31,43 @@ const shortDate = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-U
 const longDate = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 const daysBetween = (fromIso, toIso) => Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / 86400000)
 
-// Each of Yoel's doctors with their last case and the last 30 days, as of
-// `asOf` (YYYY-MM-DD, included). A case belongs to a doctor by customer code,
-// or by name for older CRM cases without one (the CRM's usual case<->client
-// match).
+// Each of Yoel's accounts with its last case and the last 30 days, as of
+// `asOf` (YYYY-MM-DD, included). One row per Evident customer code: the CRM
+// can hold two clients for one account (KH2216 is both "JODAL DENTAL" and
+// "Dr. Haddad"). A case belongs to the account by customer code; a case with
+// no code (older CRM cases) by the client's name. A coded case is never
+// matched by name, so another account's case with the same name (a "HARBOR
+// DENTAL" case under KH2217) is not counted.
 async function fetchYoelDoctorActivity(asOf, query = (sql, params) => db.query(sql, params)) {
   const { rows } = await query(
-    `SELECT cl.doctor_name, cl.evident_customer_code AS code,
+    `WITH accts AS (
+       SELECT COALESCE(cl.evident_customer_code, cl.id::text) AS acct,
+              MIN(cl.evident_customer_code) AS code,
+              string_agg(DISTINCT cl.doctor_name, ' / ' ORDER BY cl.doctor_name) AS name,
+              array_agg(cl.doctor_name) AS names
+       FROM clients cl
+       JOIN users u ON u.id = cl.assigned_to AND u.email = $1
+       GROUP BY 1
+     )
+     SELECT a.name, a.code,
             MAX(d.day) AS last_case,
-            COUNT(*) FILTER (WHERE d.day > $2::date - $3::int) AS cases_30d,
+            COUNT(d.day) FILTER (WHERE d.day > $2::date - $3::int) AS cases_30d,
             COALESCE(SUM(d.value) FILTER (WHERE d.day > $2::date - $3::int), 0) AS value_30d
-     FROM clients cl
-     JOIN users u ON u.id = cl.assigned_to AND u.email = $1
+     FROM accts a
      LEFT JOIN LATERAL (
        SELECT COALESCE(c.booked_on, c.created_at::date) AS day, c.value
        FROM cases c
-       WHERE (c.evident_customer_code = cl.evident_customer_code OR c.client_name = cl.doctor_name)
+       WHERE (CASE WHEN a.code IS NOT NULL
+                   THEN c.evident_customer_code = a.code OR (c.evident_customer_code IS NULL AND c.client_name = ANY(a.names))
+                   ELSE c.client_name = ANY(a.names) END)
          AND COALESCE(c.booked_on, c.created_at::date) <= $2::date
      ) d ON true
-     GROUP BY cl.id, cl.doctor_name, cl.evident_customer_code
-     ORDER BY cl.doctor_name`,
+     GROUP BY a.acct, a.name, a.code
+     ORDER BY a.name`,
     [YOEL_EMAIL, asOf, ACTIVE_DAYS]
   )
   return rows.map((r) => ({
-    name: r.doctor_name,
+    name: String(r.name || '').replace(/\s+/g, ' ').trim(),
     code: r.code || null,
     lastCase: r.last_case ? (r.last_case instanceof Date ? r.last_case.toISOString().slice(0, 10) : String(r.last_case).slice(0, 10)) : null,
     cases30: Number(r.cases_30d) || 0,
