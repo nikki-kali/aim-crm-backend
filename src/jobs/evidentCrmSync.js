@@ -166,4 +166,4 @@ function startEvidentCrmSyncScheduler() {
   console.log('[evident-crm-sync] job registered')
 }
 
-module.exports = { startEvidentCrmSyncScheduler, pendingDates, buildSyncEmail, runEvidentCrmSyncJob, SYNC_DAY_JOB }
+module.exports = { startEvidentCrmSyncScheduler, pendingDates, appliedDates, buildSyncEmail, runEvidentCrmSyncJob, SYNC_DAY_JOB }

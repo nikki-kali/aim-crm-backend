@@ -1,6 +1,7 @@
 const express = require('express')
 const crypto = require('crypto')
 const { runEvidentCrmSyncJob } = require('../jobs/evidentCrmSync')
+const { runEvidentMiddaySyncJob } = require('../jobs/evidentMiddaySync')
 const { runEvidentReportJob, runEvidentReportSendJob } = require('../jobs/evidentReport')
 const { runSalesRepDailyReportJob, runSalesRepDailyReportSendJob } = require('../jobs/salesRepDailyReport')
 const { runWhatsappPostJob } = require('../jobs/whatsappPost')
@@ -25,6 +26,7 @@ const router = express.Router()
 // can both be on without sending anything twice.
 const JOBS = {
   'evident-crm-sync': runEvidentCrmSyncJob,
+  'evident-midday-sync': runEvidentMiddaySyncJob,
   'evident-report': runEvidentReportJob,
   'evident-report-send': runEvidentReportSendJob,
   'sales-rep-daily-report': runSalesRepDailyReportJob,

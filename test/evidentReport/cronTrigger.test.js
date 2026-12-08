@@ -14,7 +14,7 @@ test('cron trigger only accepts the exact secret', () => {
 });
 
 test('cron trigger exposes exactly the daily jobs', () => {
-  assert.deepEqual(Object.keys(cronRoute.JOBS).sort(), ['booked-wip-summary', 'buffer-publish', 'content-approval-followup', 'evident-crm-sync', 'evident-report', 'evident-report-send', 'sales-rep-daily-report', 'sales-rep-daily-report-send', 'shot-list', 'whatsapp-post', 'yoel-doctor-followup']);
+  assert.deepEqual(Object.keys(cronRoute.JOBS).sort(), ['booked-wip-summary', 'buffer-publish', 'content-approval-followup', 'evident-crm-sync', 'evident-midday-sync', 'evident-report', 'evident-report-send', 'sales-rep-daily-report', 'sales-rep-daily-report-send', 'shot-list', 'whatsapp-post', 'yoel-doctor-followup']);
 });
 
 test('a job is claimed once per day: first caller runs it, a second is told it already ran', async () => {
@@ -32,8 +32,8 @@ test('a job is claimed once per day: first caller runs it, a second is told it a
 
 test('if the run record is unreachable the job still runs (a missed report is worse than a duplicate preview)', async () => {
   const boom = async () => { throw new Error('db down'); };
-  assert.equal(await claimJobRun('evident-crm-sync', '2026-09-25', 'cron', boom), true);
-  await releaseJobRun('evident-crm-sync', '2026-09-25', boom); // must not throw
+  assert.equal(await claimJobRun('evident-crm-sync', 'evident-midday-sync', '2026-09-25', 'cron', boom), true);
+  await releaseJobRun('evident-crm-sync', 'evident-midday-sync', '2026-09-25', boom); // must not throw
 });
 
 test('a manual re-send to leadership is refused when the run record is unreachable (failOpen: false)', async () => {

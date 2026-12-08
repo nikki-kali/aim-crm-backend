@@ -26,6 +26,11 @@ const REPORT_SUBJECTS = {
   invoices: 'Invoices Today - AIM CRM',
 }
 
+// A separate report Cowork sets up (a copy of Open Cases sent at 1 PM Central,
+// so the existing reports stay as they are): the midday update
+// (jobs/evidentMiddaySync.js) reads only this one.
+const MIDDAY_OPEN_SUBJECT = 'Open Cases (Midday) - AIM CRM'
+
 const EVIDENT_STATUSES = ['Input', 'New', 'Arrived', 'Held', 'Complete', 'Sent', 'Cancelled']
 // "Closed": the case left Open Cases without showing up in Cases Sent Today
 // (sent on a day whose email never came, or cancelled). Never treated as Sent.
@@ -142,7 +147,9 @@ function parseInvoiceReport(html) {
 // reports and the CRM's current cases (Map ref -> { evident_status }).
 // Reports are applied in the order booked, sent, open: Open Cases is the
 // evening's full snapshot, so it has the last word on an open case's status.
-function planEvidentDay({ date, booked = null, sent = null, open = null, invoices = null, current = new Map() }) {
+// closeMissing: false for a midday snapshot, which never closes a case (one
+// that shipped in the morning only shows in the evening's Cases Sent Today).
+function planEvidentDay({ date, booked = null, sent = null, open = null, invoices = null, current = new Map(), closeMissing = true }) {
   const merged = new Map()
   const notes = []
   const take = (report, source) => {
@@ -174,7 +181,7 @@ function planEvidentDay({ date, booked = null, sent = null, open = null, invoice
   // weren't in Cases Sent Today either, are closed (see "Closed" above). Only
   // from an Open Cases email that looks whole.
   const closures = []
-  if (open) {
+  if (open && closeMissing) {
     const openRefs = new Set(open.cases.map((c) => c.ref))
     // A case with no Evident status yet (in the CRM but not in the 2026-11-25
     // export) counts as open until Evident's open list says otherwise.
@@ -371,6 +378,31 @@ async function fetchEvidentDay(date) {
   return out
 }
 
+// The newest trusted midday Open Cases email received on `date`, parsed; null when missing.
+async function fetchMiddayOpenCases(date) {
+  const found = (await fetchEvidentEmailsInRange(`subject:"${MIDDAY_OPEN_SUBJECT}" ${gmailDateBounds(date)}`))
+    .filter((m) => m.date === date && String(m.subject || '').trim() === MIDDAY_OPEN_SUBJECT)
+  const msgs = found.filter((m) => isTrustedReport(m, date)).sort((a, b) => (b.internalDate || 0) - (a.internalDate || 0))
+  return msgs[0] ? parseCaseReport(msgs[0].html) : null
+}
+
+// The midday update for today: status changes and new cases from the midday
+// Open Cases snapshot. No closures and no billing (the evening reports and the
+// next morning's sync do those).
+async function syncEvidentMiddayForDate(date, { apply = true, fetchOpen = fetchMiddayOpenCases } = {}) {
+  const open = await fetchOpen(date)
+  if (!open) return { date, found: false }
+  const plan = planEvidentDay({ date, open, current: await currentEvidentCases(), closeMissing: false })
+  const changes = plan.upserts.filter((u) => u.evidentStatus && u.evidentStatus !== u.fromStatus)
+  const summary = {
+    date, found: true, mode: apply ? 'applied' : 'dry run', openCases: open.cases.length,
+    newCases: plan.upserts.filter((u) => !u.exists).length, statusChanges: changes.length,
+    skipped: plan.skipped, notes: plan.notes,
+  }
+  if (apply) summary.applied = await applyEvidentPlan(plan)
+  return summary
+}
+
 async function currentEvidentCases() {
   const { rows } = await db.query('SELECT evident_case_number, evident_status FROM cases WHERE evident_case_number IS NOT NULL')
   return new Map(rows.map((r) => [r.evident_case_number, { evident_status: r.evident_status }]))
@@ -402,6 +434,7 @@ async function syncEvidentCasesForDate(date, { apply = true } = {}) {
 }
 
 module.exports = {
+  MIDDAY_OPEN_SUBJECT, syncEvidentMiddayForDate,
   REPORT_SUBJECTS, MAX_CLOSURES_PER_DAY, STATUS_TO_STAGE, PROTECTED_CLIENTS, CLIENT_FOR_CODE, HISTORY_LOADED_THROUGH,
   isTrustedReport, parseCaseReport, parseInvoiceReport, planEvidentDay, applyEvidentPlan, checkEvidentDay, syncEvidentCasesForDate, isOpen,
 }
