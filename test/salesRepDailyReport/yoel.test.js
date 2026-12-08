@@ -101,3 +101,11 @@ test('already sent today: no second send', async () => {
   assert.equal(await runYoelDoctorFollowupJob({ today: '2026-12-09', ...d }), 'already-ran')
   assert.equal(d.calls.sends.length, 0)
 })
+
+test('the last case date comes back as the plain date from SQL, never shifted a day', async () => {
+  const { fetchYoelDoctorActivity } = require('../../src/services/yoelDoctorFollowup')
+  let sql = ''
+  const rows = await fetchYoelDoctorActivity('2026-12-07', async (q) => { sql = q; return { rows: [{ name: 'DR.  PATEL', code: 'KH2193', last_case: '2026-12-03', cases_30d: '14', value_30d: '1360' }] } })
+  assert.match(sql, /MAX\(d\.day\)::text AS last_case/)
+  assert.deepEqual(rows, [{ name: 'DR. PATEL', code: 'KH2193', lastCase: '2026-12-03', cases30: 14, value30: 1360 }])
+})

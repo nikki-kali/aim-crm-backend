@@ -50,7 +50,7 @@ async function fetchYoelDoctorActivity(asOf, query = (sql, params) => db.query(s
        GROUP BY 1
      )
      SELECT a.name, a.code,
-            MAX(d.day) AS last_case,
+            MAX(d.day)::text AS last_case,
             COUNT(d.day) FILTER (WHERE d.day > $2::date - $3::int) AS cases_30d,
             COALESCE(SUM(d.value) FILTER (WHERE d.day > $2::date - $3::int), 0) AS value_30d
      FROM accts a
@@ -69,7 +69,9 @@ async function fetchYoelDoctorActivity(asOf, query = (sql, params) => db.query(s
   return rows.map((r) => ({
     name: String(r.name || '').replace(/\s+/g, ' ').trim(),
     code: r.code || null,
-    lastCase: r.last_case ? (r.last_case instanceof Date ? r.last_case.toISOString().slice(0, 10) : String(r.last_case).slice(0, 10)) : null,
+    // As text from SQL: pg turns a date into local midnight, which toISOString
+    // moves to the day before on a server east of UTC.
+    lastCase: r.last_case ? String(r.last_case).slice(0, 10) : null,
     cases30: Number(r.cases_30d) || 0,
     value30: Number(r.value_30d) || 0,
   }))
