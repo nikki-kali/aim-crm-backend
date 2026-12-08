@@ -7,10 +7,11 @@ const { runYoelDoctorFollowupJob, previousBusinessDay } = require('../../src/job
 const YOEL = 'yoel@khdentallab.com'
 const AS_OF = '2026-12-07'
 const doctors = [
-  { name: 'DR. ACTIVE', code: 'KH1', lastCase: '2026-12-04', cases30: 3, value30: 450 },
-  { name: 'DR. EDGE', code: 'KH2', lastCase: '2026-11-07', cases30: 0, value30: 0 }, // exactly 30 days: not active
-  { name: 'DR. QUIET', code: 'KH3', lastCase: '2026-09-01', cases30: 0, value30: 0 },
-  { name: 'DR. <NONE>', code: null, lastCase: null, cases30: 0, value30: 0 },
+  { name: 'DR. ACTIVE', code: 'KH1', lastCase: '2026-12-04', casesMtd: 3, valueMtd: 450 },
+  { name: 'DR. FIRST', code: 'KH4', lastCase: '2026-12-01', casesMtd: 1, valueMtd: 90 }, // the 1st counts
+  { name: 'DR. EDGE', code: 'KH2', lastCase: '2026-11-30', casesMtd: 0, valueMtd: 0 }, // last month: not this month
+  { name: 'DR. QUIET', code: 'KH3', lastCase: '2026-09-01', casesMtd: 0, valueMtd: 0 },
+  { name: 'DR. <NONE>', code: null, lastCase: null, casesMtd: 0, valueMtd: 0 },
 ]
 
 test("Yoel gets Frederick's doctors-only report, as recipient, previewed but not yet sent on its own", () => {
@@ -20,18 +21,20 @@ test("Yoel gets Frederick's doctors-only report, as recipient, previewed but not
   assert.deepEqual(s.DAILY_REPORT_AUTO_SEND_EMAILS, ['williama@aimdentallab.com', 'frederick@aimdentallab.com'])
 })
 
-test('doctors split into doing business (case in the last 30 days), not sending, and no case yet', () => {
+test('doctors split into doing business (a case booked this month, Ben 2026-12-08), not sending, and no case yet', () => {
   const g = groupDoctors(doctors, AS_OF)
-  assert.deepEqual(g.active.map((d) => d.name), ['DR. ACTIVE'])
-  assert.deepEqual(g.quiet.map((d) => [d.name, d.daysSince]), [['DR. EDGE', 30], ['DR. QUIET', 97]])
+  assert.deepEqual(g.active.map((d) => d.name), ['DR. ACTIVE', 'DR. FIRST'])
+  assert.deepEqual(g.quiet.map((d) => [d.name, d.daysSince]), [['DR. EDGE', 7], ['DR. QUIET', 97]])
   assert.deepEqual(g.never.map((d) => d.name), ['DR. <NONE>'])
 })
 
 test('the email shows the counts and each group, and escapes names', () => {
   const { subject, html, counts } = buildYoelFollowupEmail(doctors, AS_OF)
   assert.equal(subject, "Yoel's Doctors: Who's Sending Cases - Monday, December 7, 2026")
-  assert.deepEqual(counts, { total: 4, active: 1, quiet: 2, never: 1 })
-  assert.match(html, /<b>1 of 4<\/b> doctors sent a case in the last 30 days/)
+  assert.deepEqual(counts, { total: 5, active: 2, quiet: 2, never: 1 })
+  assert.match(html, /<b>2 of 5<\/b> doctors sent a case in December so far/)
+  assert.match(html, /December to date/)
+  assert.ok(!/30 days/.test(html))
   assert.match(html, /\$450/)
   assert.match(html, /DR\. &lt;NONE&gt;/)
   assert.ok(!html.includes('DR. <NONE>'))
@@ -105,7 +108,8 @@ test('already sent today: no second send', async () => {
 test('the last case date comes back as the plain date from SQL, never shifted a day', async () => {
   const { fetchYoelDoctorActivity } = require('../../src/services/yoelDoctorFollowup')
   let sql = ''
-  const rows = await fetchYoelDoctorActivity('2026-12-07', async (q) => { sql = q; return { rows: [{ name: 'DR.  PATEL', code: 'KH2193', last_case: '2026-12-03', cases_30d: '14', value_30d: '1360' }] } })
+  const rows = await fetchYoelDoctorActivity('2026-12-07', async (q) => { sql = q; return { rows: [{ name: 'DR.  PATEL', code: 'KH2193', last_case: '2026-12-03', cases_mtd: '14', value_mtd: '1360' }] } })
   assert.match(sql, /MAX\(d\.day\)::text AS last_case/)
-  assert.deepEqual(rows, [{ name: 'DR. PATEL', code: 'KH2193', lastCase: '2026-12-03', cases30: 14, value30: 1360 }])
+  assert.match(sql, /date_trunc\('month', \$2::date\)/)
+  assert.deepEqual(rows, [{ name: 'DR. PATEL', code: 'KH2193', lastCase: '2026-12-03', casesMtd: 14, valueMtd: 1360 }])
 })

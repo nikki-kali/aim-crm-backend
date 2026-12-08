@@ -1,7 +1,7 @@
 // Ben's follow-up on Yoel Klein's doctors (user, 2026-12-08): every Monday,
 // Wednesday and Friday, which of Yoel's doctors are doing business with us
-// (at least one case in the last 30 days, the same 30-day line the rep reports
-// use for "dormant") and which are not. To Ben, cc Yoel and Elizabeth's
+// (at least one case booked this month, month to date: Ben, 2026-12-08, not
+// the last 30 days) and which are not. To Ben, cc Yoel and Elizabeth's
 // office, bcc media@.
 //
 // Yoel's doctors are the CRM clients assigned to him: the daily Evident sync
@@ -13,7 +13,6 @@ const db = require('../config/db')
 const { sendEmail } = require('./email')
 
 const YOEL_EMAIL = 'yoel@khdentallab.com'
-const ACTIVE_DAYS = 30
 const HISTORY_START = '2026-06-26'
 const FOLLOWUP_RECIPIENTS = {
   to: ['ben@aimdentallab.com'],
@@ -29,9 +28,11 @@ const escapeHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => 
 const money = (n) => '$' + Math.round(Number(n) || 0).toLocaleString('en-US')
 const shortDate = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 const longDate = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+const monthStart = (iso) => `${iso.slice(0, 7)}-01`
+const monthName = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })
 const daysBetween = (fromIso, toIso) => Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / 86400000)
 
-// Each of Yoel's accounts with its last case and the last 30 days, as of
+// Each of Yoel's accounts with its last case and its month to date, as of
 // `asOf` (YYYY-MM-DD, included). One row per Evident customer code: the CRM
 // can hold two clients for one account (KH2216 is both "JODAL DENTAL" and
 // "Dr. Haddad"). A case belongs to the account by customer code; a case with
@@ -51,8 +52,8 @@ async function fetchYoelDoctorActivity(asOf, query = (sql, params) => db.query(s
      )
      SELECT a.name, a.code,
             MAX(d.day)::text AS last_case,
-            COUNT(d.day) FILTER (WHERE d.day > $2::date - $3::int) AS cases_30d,
-            COALESCE(SUM(d.value) FILTER (WHERE d.day > $2::date - $3::int), 0) AS value_30d
+            COUNT(d.day) FILTER (WHERE d.day >= date_trunc('month', $2::date)::date) AS cases_mtd,
+            COALESCE(SUM(d.value) FILTER (WHERE d.day >= date_trunc('month', $2::date)::date), 0) AS value_mtd
      FROM accts a
      LEFT JOIN LATERAL (
        SELECT COALESCE(c.booked_on, c.created_at::date) AS day, c.value
@@ -64,7 +65,7 @@ async function fetchYoelDoctorActivity(asOf, query = (sql, params) => db.query(s
      ) d ON true
      GROUP BY a.acct, a.name, a.code
      ORDER BY a.name`,
-    [YOEL_EMAIL, asOf, ACTIVE_DAYS]
+    [YOEL_EMAIL, asOf]
   )
   return rows.map((r) => ({
     name: String(r.name || '').replace(/\s+/g, ' ').trim(),
@@ -72,23 +73,23 @@ async function fetchYoelDoctorActivity(asOf, query = (sql, params) => db.query(s
     // As text from SQL: pg turns a date into local midnight, which toISOString
     // moves to the day before on a server east of UTC.
     lastCase: r.last_case ? String(r.last_case).slice(0, 10) : null,
-    cases30: Number(r.cases_30d) || 0,
-    value30: Number(r.value_30d) || 0,
+    casesMtd: Number(r.cases_mtd) || 0,
+    valueMtd: Number(r.value_mtd) || 0,
   }))
 }
 
-// Splits the doctors into doing business (a case in the last 30 days), gone
-// quiet (a case before that) and no case yet. Pure.
+// Splits the doctors into doing business (a case booked this month, up to
+// `asOf`), not sending (last case before this month) and no case yet. Pure.
 function groupDoctors(doctors, asOf) {
   const active = []
   const quiet = []
   const never = []
   for (const d of doctors) {
     if (!d.lastCase) never.push(d)
-    else if (daysBetween(d.lastCase, asOf) < ACTIVE_DAYS) active.push(d)
+    else if (d.lastCase >= monthStart(asOf)) active.push(d)
     else quiet.push({ ...d, daysSince: daysBetween(d.lastCase, asOf) })
   }
-  active.sort((a, b) => b.value30 - a.value30 || a.name.localeCompare(b.name))
+  active.sort((a, b) => b.valueMtd - a.valueMtd || a.name.localeCompare(b.name))
   quiet.sort((a, b) => a.daysSince - b.daysSince || a.name.localeCompare(b.name))
   never.sort((a, b) => a.name.localeCompare(b.name))
   return { active, quiet, never }
@@ -115,15 +116,16 @@ const doctorCell = (d) => `${escapeHtml(d.name)}${d.code ? `<br><span style="fon
 function buildYoelFollowupEmail(doctors, asOf) {
   const { active, quiet, never } = groupDoctors(doctors, asOf)
   const total = doctors.length
+  const month = monthName(asOf)
   const subject = `Yoel's Doctors: Who's Sending Cases - ${longDate(asOf)}`
   const body = `
   <p style="margin:0 0 4px;font-size:22px;font-weight:700;color:${BRAND.navy}">Yoel's Doctors</p>
   <p style="margin:0 0 16px;font-size:13px;color:${BRAND.slate}">Cases through ${escapeHtml(longDate(asOf))}</p>
-  <p style="margin:0;font-size:15px;color:${BRAND.ink}"><b>${active.length} of ${total}</b> doctor${total === 1 ? '' : 's'} sent a case in the last ${ACTIVE_DAYS} days. <b>${quiet.length + never.length}</b> did not.</p>
-  ${section('Doing business with us', `At least one case in the last ${ACTIVE_DAYS} days`, BRAND.navy,
-    [['Doctor', '52%'], ['Last case', '20%', true], [`Last ${ACTIVE_DAYS} days`, '28%', true]],
-    active.map((d) => `<tr>${td(doctorCell(d), '52%')}${td(shortDate(d.lastCase), '20%', true)}${td(`${d.cases30} case${d.cases30 === 1 ? '' : 's'}<br>${money(d.value30)}`, '28%', true)}</tr>`))}
-  ${section('Not sending cases', `No case in the last ${ACTIVE_DAYS} days, most recent first`, BRAND.red,
+  <p style="margin:0;font-size:15px;color:${BRAND.ink}"><b>${active.length} of ${total}</b> doctor${total === 1 ? '' : 's'} sent a case in ${month} so far. <b>${quiet.length + never.length}</b> did not.</p>
+  ${section('Doing business with us', `At least one case booked in ${month} (month to date)`, BRAND.navy,
+    [['Doctor', '52%'], ['Last case', '20%', true], [`${month} to date`, '28%', true]],
+    active.map((d) => `<tr>${td(doctorCell(d), '52%')}${td(shortDate(d.lastCase), '20%', true)}${td(`${d.casesMtd} case${d.casesMtd === 1 ? '' : 's'}<br>${money(d.valueMtd)}`, '28%', true)}</tr>`))}
+  ${section('Not sending cases', `No case booked in ${month} yet, most recent first`, BRAND.red,
     [['Doctor', '52%'], ['Last case', '24%', true], ['Days since', '24%', true]],
     quiet.map((d) => `<tr>${td(doctorCell(d), '52%')}${td(shortDate(d.lastCase), '24%', true)}${td(String(d.daysSince), '24%', true)}</tr>`))}
   ${section('No case yet', `No case since ${shortDate(HISTORY_START)}, 2026, when the CRM's Evident history starts`, BRAND.red,
@@ -154,4 +156,4 @@ async function sendYoelFollowup(asOf, { to, cc, bcc, test = false, fetch = fetch
   return { sent: true, subject, counts }
 }
 
-module.exports = { YOEL_EMAIL, ACTIVE_DAYS, FOLLOWUP_RECIPIENTS, SEND_WEEKDAYS, fetchYoelDoctorActivity, groupDoctors, buildYoelFollowupEmail, sendYoelFollowup }
+module.exports = { YOEL_EMAIL, FOLLOWUP_RECIPIENTS, SEND_WEEKDAYS, fetchYoelDoctorActivity, groupDoctors, buildYoelFollowupEmail, sendYoelFollowup }
