@@ -4,7 +4,7 @@ Since 2026-11-03 the daily report jobs are started by **cron-job.org** (the user
 
 cron-job.org only **starts** the jobs on time. All the report logic stays on the server (`aim-crm-backend` on Render), so cron-job.org holds no Gmail access and no report code.
 
-All timers: Monday to Friday, time zone **America/New_York**, notifications on for "execution fails" and "cronjob disabled automatically". Timers 2 to 10 are `POST` with one header, `x-cron-secret`, set to the `CRON_SECRET` from Render.
+All timers: Monday to Friday, time zone **America/New_York**, notifications on for "execution fails" and "cronjob disabled automatically". Timers 2 to 11 are `POST` with one header, `x-cron-secret`, set to the `CRON_SECRET` from Render.
 
 | # | Title | When (New York) | Calls | What it does |
 |---|---|---|---|---|
@@ -18,12 +18,13 @@ All timers: Monday to Friday, time zone **America/New_York**, notifications on f
 | 8 | AIM · WhatsApp post tries | 6:15 to 9:45, every 30 min | `POST /api/cron/whatsapp-post` | WhatsApp progress picture to nadinekate.d.limjoco@gmail.com, once the day's figures are in. |
 | 9 | AIM · WhatsApp post final try | 10:15 | `POST /api/cron/whatsapp-post?final=true` | Last try; alerts the approver if the figures never came. |
 | 10 | AIM Booked & WIP to Melanie (6 AM Manila) | 6:00 and 6:15 AM **Manila**, Tue to Sat (this timer's time zone is Asia/Manila) | `POST /api/cron/booked-wip-summary` | Booked Cases & WIP table (`jobs/bookedWipSummary.js`) to melairom@gmail.com, bcc media@. Covers the last New York business day (that day's Evident emails come later, around 8 PM New York). Sends once per report day; 6:15 only retries. If the figures are missing it sends nothing and emails the approver. To stop it, disable this timer. |
+| 11 | AIM · Yoel's doctors follow-up to Ben (Mon/Wed/Fri 7:30) | 7:30, **Monday, Wednesday, Friday** only | `POST /api/cron/yoel-doctor-followup` | Ben's follow-up on Yoel Klein's doctors (`jobs/yoelDoctorFollowup.js`): which sent a case in the last 30 days, which did not, which never have. To ben@, cc yoel@ and execassistant@, bcc media@. Yoel's doctors are the CRM clients assigned to him. Sends once per day; if he has no doctors, or the send fails, it emails the approver instead. Cloned from timer 6 (job 9037199). |
 
 ## Things to know
 
 - **Nothing sends twice.** Each job records one run per Eastern day in `cron_job_runs`, so the built-in node-cron (still on as a backup) and cron-job.org can both fire. A run started by cron-job.org has `source = 'external'`; one started by node-cron has `source = 'cron'`.
 - **30-second timeout.** The job endpoints answer 202 right away and work in the background, so they finish well inside it. The 5:30 email check answers only when done and can exceed 30 s; cron-job.org then reports a failure, but the server still finishes the check and still sends its own missing-emails alert.
 - **Failure emails** from cron-job.org replace n8n's old error-alert workflow. `POST /api/cron/n8n-error` is now unused.
-- **Never "Test run"** timers 2 to 10: they send real emails. Timer 1 is safe to test.
-- **Changing `CRON_SECRET`:** update it on Render, then update the header value on timers 2 to 10 one by one. Cloned timers hold their own copy. Do it outside 6 PM to midnight Manila (5 to 11 AM New York), when reports are in flight.
+- **Never "Test run"** timers 2 to 11: they send real emails. Timer 1 is safe to test.
+- **Changing `CRON_SECRET`:** update it on Render, then update the header value on timers 2 to 11 one by one. Cloned timers hold their own copy. Do it outside 6 PM to midnight Manila (5 to 11 AM New York), when reports are in flight.
 - Evident sends nothing on holidays, so the 5:30 check reports emails missing then. Expected.
