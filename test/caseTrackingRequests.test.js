@@ -106,11 +106,17 @@ test('a failed email records nothing, so it is tried again the next day', async 
   assert.equal(calls.some((c) => /INSERT INTO tracking_request_cases|INSERT INTO case_status_subscriptions/.test(c.sql)), false)
 })
 
-test('failed code lookups are capped site-wide, only for computers that missed, and clear after 10 minutes', () => {
-  const { tooManyFailedLookups, noteFailedLookup, FAILED_LOOKUP_MAX, FAILED_LOOKUP_WINDOW_MS } = require('../src/routes/trackCase').failedLookupCap
-  assert.equal(tooManyFailedLookups('1.1.1.1'), false)
-  for (let i = 0; i < FAILED_LOOKUP_MAX; i++) noteFailedLookup(`10.0.${i >> 8}.${i & 255}`)
-  assert.equal(tooManyFailedLookups('10.0.0.5'), true) // a guesser
-  assert.equal(tooManyFailedLookups('1.1.1.1'), false) // a doctor with no misses still gets in
-  assert.equal(tooManyFailedLookups('10.0.0.5', Date.now() + FAILED_LOOKUP_WINDOW_MS + 1000), false)
+test('failed code lookups: capped by network past 200, for everyone past 1000, cleared after 10 minutes', () => {
+  const { tooManyFailedLookups, noteFailedLookup, networkOf, FAILED_LOOKUP_MAX, FAILED_LOOKUP_HARD_MAX, FAILED_LOOKUP_WINDOW_MS } = require('../src/routes/trackCase').failedLookupCap
+  assert.equal(networkOf('203.0.113.77'), '203.0.113')
+  assert.equal(networkOf('::ffff:203.0.113.5'), '203.0.113')
+  assert.equal(networkOf('2001:db8:1:2:aaaa::1'), '2001:db8:1:2')
+  const t0 = Date.now()
+  assert.equal(tooManyFailedLookups('1.1.1.1', t0), false)
+  for (let i = 0; i < FAILED_LOOKUP_MAX; i++) noteFailedLookup(`10.${i >> 8}.${i & 255}.9`, t0)
+  assert.equal(tooManyFailedLookups('10.0.5.200', t0), true) // same network as a guesser
+  assert.equal(tooManyFailedLookups('1.1.1.1', t0), false) // a doctor with no misses still gets in
+  for (let i = FAILED_LOOKUP_MAX; i < FAILED_LOOKUP_HARD_MAX; i++) noteFailedLookup(`172.${i >> 8}.${i & 255}.9`, t0)
+  assert.equal(tooManyFailedLookups('1.1.1.1', t0), true) // past the hard ceiling, nobody
+  assert.equal(tooManyFailedLookups('1.1.1.1', t0 + FAILED_LOOKUP_WINDOW_MS + 1000), false)
 })

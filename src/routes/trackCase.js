@@ -90,17 +90,29 @@ const evidentOn = () => process.env.TRACK_CASE_EVIDENT_ENABLED === 'true'
 const codeProofsTrusted = () => (process.env.EMAIL_VERIFICATION_SECRET || '').length >= 16
 
 // Site-wide cap on failed code lookups, on top of the per-computer limit, so
-// many computers together can't work through codes. Once the cap is reached,
-// only computers that have themselves missed recently are turned away, so a
-// flood of bad guesses can't lock out doctors who open a real link.
+// many computers together can't work through codes. Past FAILED_LOOKUP_MAX
+// misses in 10 minutes, networks that have missed recently are turned away
+// (so a flood of guesses doesn't lock out doctors opening a real link); past
+// FAILED_LOOKUP_HARD_MAX, every code lookup is, whoever asks. Addresses are
+// grouped by network (IPv4 /24, IPv6 /64) so one network counts once.
+// req.ip is reliable here: app.js trusts only Render's one proxy hop.
 const FAILED_LOOKUP_WINDOW_MS = 10 * 60 * 1000
 const FAILED_LOOKUP_MAX = 200
-const failedLookups = [] // { t, ip }
+const FAILED_LOOKUP_HARD_MAX = 1000
+const failedLookups = [] // { t, net }
+function networkOf(ip) {
+  const a = String(ip || 'unknown').replace(/^::ffff:/, '')
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(a)) return a.split('.').slice(0, 3).join('.')
+  if (a.includes(':')) return a.split(':').slice(0, 4).join(':')
+  return a
+}
 function tooManyFailedLookups(ip, now = Date.now()) {
   while (failedLookups.length && failedLookups[0].t < now - FAILED_LOOKUP_WINDOW_MS) failedLookups.shift()
-  return failedLookups.length >= FAILED_LOOKUP_MAX && failedLookups.some((f) => f.ip === ip)
+  if (failedLookups.length >= FAILED_LOOKUP_HARD_MAX) return true
+  const net = networkOf(ip)
+  return failedLookups.length >= FAILED_LOOKUP_MAX && failedLookups.some((f) => f.net === net)
 }
-const noteFailedLookup = (ip, now = Date.now()) => failedLookups.push({ t: now, ip })
+const noteFailedLookup = (ip, now = Date.now()) => failedLookups.push({ t: now, net: networkOf(ip) })
 
 // GET /api/track-case/link/:token, the private link the website opens from
 // ?c=<token>, and the tracking code a doctor types ("K7Q2-9XTM"). Read-only:
@@ -246,4 +258,4 @@ router.post(
 
 module.exports = router
 // For tests.
-module.exports.failedLookupCap = { tooManyFailedLookups, noteFailedLookup, FAILED_LOOKUP_MAX, FAILED_LOOKUP_WINDOW_MS }
+module.exports.failedLookupCap = { tooManyFailedLookups, noteFailedLookup, networkOf, FAILED_LOOKUP_MAX, FAILED_LOOKUP_HARD_MAX, FAILED_LOOKUP_WINDOW_MS }
