@@ -44,7 +44,9 @@ const STATUS_TO_STAGE = {
 // never recomputed.
 const PROTECTED_CLIENTS = new Set(['Dr. Carlos Mendez', 'Dr. Helen Park', 'Dr. Patricia Walsh', 'Dr. Robert Kim', 'Dr. Thomas Grant', 'Dr. Yuki Tanaka'])
 // Evident customers whose CRM client exists under another spelling (2026-11-28).
-const CLIENT_FOR_CODE = { KH2237: 'Chemed Health' }
+// KH2290 (2026-12-09, Yoel Klein's): Evident calls it "HARBOR DENTAL", the
+// same name as KH2217's CRM client, so its own client has the code added.
+const CLIENT_FOR_CODE = { KH2237: 'Chemed Health', KH2290: 'HARBOR DENTAL (KH2290)' }
 
 // The full history was loaded from exports taken on this day (2026-11-28 run of
 // scripts/backfill-evident-history.js); billing on or before it is already in
