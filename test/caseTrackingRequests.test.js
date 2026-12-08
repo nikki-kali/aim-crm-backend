@@ -106,10 +106,11 @@ test('a failed email records nothing, so it is tried again the next day', async 
   assert.equal(calls.some((c) => /INSERT INTO tracking_request_cases|INSERT INTO case_status_subscriptions/.test(c.sql)), false)
 })
 
-test('failed code lookups are capped site-wide, then the cap clears after 10 minutes', () => {
+test('failed code lookups are capped site-wide, only for computers that missed, and clear after 10 minutes', () => {
   const { tooManyFailedLookups, noteFailedLookup, FAILED_LOOKUP_MAX, FAILED_LOOKUP_WINDOW_MS } = require('../src/routes/trackCase').failedLookupCap
-  assert.equal(tooManyFailedLookups(), false)
-  for (let i = 0; i < FAILED_LOOKUP_MAX; i++) noteFailedLookup()
-  assert.equal(tooManyFailedLookups(), true)
-  assert.equal(tooManyFailedLookups(Date.now() + FAILED_LOOKUP_WINDOW_MS + 1000), false)
+  assert.equal(tooManyFailedLookups('1.1.1.1'), false)
+  for (let i = 0; i < FAILED_LOOKUP_MAX; i++) noteFailedLookup(`10.0.${i >> 8}.${i & 255}`)
+  assert.equal(tooManyFailedLookups('10.0.0.5'), true) // a guesser
+  assert.equal(tooManyFailedLookups('1.1.1.1'), false) // a doctor with no misses still gets in
+  assert.equal(tooManyFailedLookups('10.0.0.5', Date.now() + FAILED_LOOKUP_WINDOW_MS + 1000), false)
 })
