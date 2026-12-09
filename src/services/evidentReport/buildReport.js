@@ -494,7 +494,10 @@ function buildReport2Body(agg, repGoals = []) {
     const g = { james: { count: 0, value: 0 }, william: { count: 0, value: 0 }, fred: { count: 0, value: 0 } };
     for (const r of rows) {
       const key = repKeyFromSalesperson(r.salesperson);
-      if (!key) continue;
+      // Only the reps with a dashboard card. Yoel Klein's rows (Evident
+      // Salesperson since 2026-12-09) are skipped: an unknown key here
+      // crashed the whole dashboard on 9 Dec ("reading 'count'").
+      if (!key || !g[key]) continue;
       // A row in the Daily Billed Report with a Sales Value but no billed
       // amount is not invoiced yet, so it is not a billed case (found
       // 2026-10-06: William showed "5 cases billed $0.00").

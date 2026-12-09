@@ -47,3 +47,15 @@ test('no report: no Klein column in YTD Booked means zero; a Klein column or no 
   assert.equal(yoelNewDoctorsFrom([ytd(['Alexander, William', 'Klein, Yoel'])], '2026-12-08'), null)
   assert.equal(yoelNewDoctorsFrom([], '2026-12-08'), null)
 })
+
+test("Yoel's booked and billed rows don't break the Leadership Dashboard (9 Dec crash)", () => {
+  const { buildReport2Email } = require('../../src/services/evidentReport/buildReport')
+  const agg = {
+    runDate: '2026-12-08', missing: [],
+    companyDailyBookedRows: [{ salesperson: 'Klein, Yoel', value: 50 }, { salesperson: 'William Alexander', value: 10 }],
+    companyDailyBilledRows: [{ salesperson: 'yoel - sal', value: 20, billedValue: 20 }],
+    companyMtdBookedByRep: { na: 1, james: 0, william: 3, fred: 0, yoel: 70 },
+    companyMtdBilledByRep: { na: 1, james: 0, william: 3, fred: 0, yoel: 20 },
+  }
+  assert.doesNotThrow(() => buildReport2Email(agg, []))
+})
