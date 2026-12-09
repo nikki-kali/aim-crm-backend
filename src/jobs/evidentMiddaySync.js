@@ -75,10 +75,12 @@ async function runEvidentMiddaySyncJob({ source = 'cron', force = false, deps = 
   return 'ran'
 }
 
-// Weekdays 2:15 PM New York (the "AIM · 2:15 PM CRM midday update" cron-job.org
+// Weekdays 2:45 PM New York (the "AIM · 2:45 PM CRM midday update" cron-job.org
 // timer is the main trigger; the server may be asleep then, so this is the backup).
+// The 1 PM Central email reached media@ at 2:12 PM New York on its first day
+// (2026-12-09), so 2:45 leaves a margin.
 function startEvidentMiddaySyncScheduler() {
-  cron.schedule('15 14 * * 1-5', () => runEvidentMiddaySyncJob({ source: 'cron' }), { timezone: 'America/New_York' })
+  cron.schedule('45 14 * * 1-5', () => runEvidentMiddaySyncJob({ source: 'cron' }), { timezone: 'America/New_York' })
   console.log('[evident-midday-sync] job registered')
 }
 
