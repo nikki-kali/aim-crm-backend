@@ -121,15 +121,11 @@ async function readSubjectAndHtml(gmail, message) {
   const inline = message.payload && findHtmlPart(message.payload)
   const attachmentId = inline ? null : findHtmlAttachmentId(message.payload)
   if (!attachmentId) return extractSubjectAndHtml(message)
-  // One unreadable body must not stop the whole fetch: that message falls
-  // back to its snippet, as before this was added.
-  let html = ''
-  try {
-    const res = await gmail.users.messages.attachments.get({ userId: 'me', messageId: message.id, id: attachmentId })
-    html = decodeBase64Url(res.data && res.data.data)
-  } catch (err) {
-    console.warn(`[gmail] could not fetch the body of message ${message.id}:`, err.message)
-  }
+  // A failed fetch throws (quota is already retried in gmailClient), the same
+  // as a failed messages.get: the run stops rather than read a report from
+  // its one-line snippet (the CRM sync writes from these emails).
+  const res = await gmail.users.messages.attachments.get({ userId: 'me', messageId: message.id, id: attachmentId })
+  const html = decodeBase64Url(res.data && res.data.data)
   const { subject, html: fallback } = extractSubjectAndHtml(message)
   return { subject, html: html || fallback }
 }
