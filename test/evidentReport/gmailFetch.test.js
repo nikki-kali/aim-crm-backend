@@ -57,3 +57,30 @@ test('gives up after a few quota retries so a run cannot hang forever', async ()
   await assert.rejects(withQuotaRetry(async () => { calls += 1; throw Object.assign(new Error('Quota exceeded'), { code: 429 }); }, { wait: async () => {} }), /Quota exceeded/);
   assert.equal(calls, 4);
 });
+
+// 10 Dec 2026: Gmail held back the 1.1 MB "YTD Booked Cases - Nadine" body
+// (attachmentId, no data), the reader fell back to the snippet, and
+// Frederick's and Yoel's reports were stopped.
+test('a large HTML body Gmail holds back is fetched by its attachmentId', async () => {
+  const { readSubjectAndHtml, findHtmlAttachmentId } = require('../../src/services/evidentReport/gmailFetch');
+  const b64 = (s) => Buffer.from(s).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+  const big = {
+    id: 'm1',
+    snippet: 'YTD Booked Cases - Nadine date (arrival)>=YTD',
+    payload: {
+      mimeType: 'multipart/mixed',
+      headers: [{ name: 'Subject', value: 'YTD Booked Cases - Nadine' }],
+      parts: [{ mimeType: 'text/html', body: { size: 1100000, attachmentId: 'att-1' } }],
+    },
+  };
+  const asked = [];
+  const gmail = { users: { messages: { attachments: { get: async (p) => { asked.push(p); return { data: { data: b64('<table><tr><th>Ref</th></tr></table>') } }; } } } } };
+  assert.equal(findHtmlAttachmentId(big.payload), 'att-1');
+  assert.deepEqual(await readSubjectAndHtml(gmail, big), { subject: 'YTD Booked Cases - Nadine', html: '<table><tr><th>Ref</th></tr></table>' });
+  assert.deepEqual(asked, [{ userId: 'me', messageId: 'm1', id: 'att-1' }]);
+
+  // Inline HTML is used as before, with no extra call.
+  const small = { id: 'm2', payload: { mimeType: 'text/html', headers: [{ name: 'Subject', value: 'Daily Booking Report - Nadine' }], body: { data: b64('<p>hi</p>') } } };
+  assert.deepEqual(await readSubjectAndHtml(gmail, small), { subject: 'Daily Booking Report - Nadine', html: '<p>hi</p>' });
+  assert.equal(asked.length, 1);
+});

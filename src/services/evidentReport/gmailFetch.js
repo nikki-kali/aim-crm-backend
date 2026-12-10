@@ -47,6 +47,9 @@ function gmailClient(auth) {
       messages: {
         list: (params) => withQuotaRetry(() => gmail.users.messages.list(params)),
         get: (params) => withQuotaRetry(() => gmail.users.messages.get(params)),
+        attachments: {
+          get: (params) => withQuotaRetry(() => gmail.users.messages.attachments.get(params)),
+        },
       },
     },
   }
@@ -97,6 +100,32 @@ function extractSubjectAndHtml(message) {
   return { subject, html }
 }
 
+// Gmail leaves a large body part out of the message and gives only its
+// attachmentId (found 10 Dec 2026: the 1.1 MB "YTD Booked Cases - Nadine"
+// came back as its snippet, so Frederick's new-doctor zero couldn't be
+// settled and his report was held). The text/html part's attachmentId when
+// the message has no inline HTML, else null.
+function findHtmlAttachmentId(part) {
+  if (!part) return null
+  if (part.mimeType === 'text/html' && part.body && !part.body.data && part.body.attachmentId) return part.body.attachmentId
+  for (const p of Array.isArray(part.parts) ? part.parts : []) {
+    const found = findHtmlAttachmentId(p)
+    if (found) return found
+  }
+  return null
+}
+
+// extractSubjectAndHtml, plus fetching the HTML when Gmail held it back.
+async function readSubjectAndHtml(gmail, message) {
+  const inline = message.payload && findHtmlPart(message.payload)
+  const attachmentId = inline ? null : findHtmlAttachmentId(message.payload)
+  if (!attachmentId) return extractSubjectAndHtml(message)
+  const res = await gmail.users.messages.attachments.get({ userId: 'me', messageId: message.id, id: attachmentId })
+  const html = decodeBase64Url(res.data && res.data.data)
+  const { subject, html: fallback } = extractSubjectAndHtml(message)
+  return { subject, html: html || fallback }
+}
+
 function getGmailAuth() {
   const client = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)
   client.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN })
@@ -135,7 +164,7 @@ async function fetchDebtorsEmails() {
   const messages = []
   for (const id of ids.slice(0, 12)) {
     const res = await gmail.users.messages.get({ userId: 'me', id, format: 'full' })
-    const { subject, html } = extractSubjectAndHtml(res.data)
+    const { subject, html } = await readSubjectAndHtml(gmail, res.data)
     const internalDate = Number(res.data.internalDate)
     const date = new Date(internalDate).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
     messages.push({ subject, html, date, internalDate })
@@ -181,7 +210,7 @@ async function fetchEviSmartEmails() {
   const messages = []
   for (const id of ids) {
     const res = await gmail.users.messages.get({ userId: 'me', id, format: 'full' })
-    const { subject, html } = extractSubjectAndHtml(res.data)
+    const { subject, html } = await readSubjectAndHtml(gmail, res.data)
     messages.push({ subject, html, internalDate: Number(res.data.internalDate) })
   }
   return messages
@@ -206,7 +235,7 @@ async function fetchEvidentEmailsInRange(extraQuery) {
   const messages = []
   for (const id of ids) {
     const res = await gmail.users.messages.get({ userId: 'me', id, format: 'full' })
-    const { subject, html } = extractSubjectAndHtml(res.data)
+    const { subject, html } = await readSubjectAndHtml(gmail, res.data)
     const internalDate = Number(res.data.internalDate)
     const date = new Date(internalDate).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
     messages.push({ subject, html, date, internalDate, authResults: gmailAuthResults(res.data), from: fromAddress(res.data), sentDate: sentDateEt(res.data) })
@@ -322,4 +351,4 @@ async function fetchEviSmartHeaders() {
   return out
 }
 
-module.exports = { gmailAuthResults, parseAuthResults, fromAddress, sentDateEt, isVerifiedEvident, withQuotaRetry, isQuotaError, fetchEviSmartHeaders, fetchEvidentSubjects, EVISMART_SENDERS, EVISMART_QUERY, fetchEvidentEmails, fetchDebtorsEmails, DEBTORS_QUERY, fetchEviSmartEmails, fetchEvidentEmailsInRange, extractSubjectAndHtml, sleep, THROTTLE_MS }
+module.exports = { gmailAuthResults, parseAuthResults, fromAddress, sentDateEt, isVerifiedEvident, withQuotaRetry, isQuotaError, fetchEviSmartHeaders, fetchEvidentSubjects, EVISMART_SENDERS, EVISMART_QUERY, fetchEvidentEmails, fetchDebtorsEmails, DEBTORS_QUERY, fetchEviSmartEmails, fetchEvidentEmailsInRange, extractSubjectAndHtml, readSubjectAndHtml, findHtmlAttachmentId, sleep, THROTTLE_MS }
