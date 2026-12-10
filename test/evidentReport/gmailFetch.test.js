@@ -83,4 +83,12 @@ test('a large HTML body Gmail holds back is fetched by its attachmentId', async 
   const small = { id: 'm2', payload: { mimeType: 'text/html', headers: [{ name: 'Subject', value: 'Daily Booking Report - Nadine' }], body: { data: b64('<p>hi</p>') } } };
   assert.deepEqual(await readSubjectAndHtml(gmail, small), { subject: 'Daily Booking Report - Nadine', html: '<p>hi</p>' });
   assert.equal(asked.length, 1);
+
+  // A real attached .html file is not the body.
+  const withFile = { ...big, payload: { ...big.payload, parts: [{ mimeType: 'text/html', filename: 'x.html', body: { attachmentId: 'att-2' } }] } };
+  assert.equal(findHtmlAttachmentId(withFile.payload), null);
+
+  // A failed fetch falls back to the snippet instead of stopping the run.
+  const failing = { users: { messages: { attachments: { get: async () => { throw new Error('boom'); } } } } };
+  assert.deepEqual(await readSubjectAndHtml(failing, big), { subject: 'YTD Booked Cases - Nadine', html: big.snippet });
 });

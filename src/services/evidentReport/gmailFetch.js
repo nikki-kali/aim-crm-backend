@@ -107,7 +107,8 @@ function extractSubjectAndHtml(message) {
 // the message has no inline HTML, else null.
 function findHtmlAttachmentId(part) {
   if (!part) return null
-  if (part.mimeType === 'text/html' && part.body && !part.body.data && part.body.attachmentId) return part.body.attachmentId
+  // A real attached file has a filename; only the body part itself counts.
+  if (part.mimeType === 'text/html' && !part.filename && part.body && !part.body.data && part.body.attachmentId) return part.body.attachmentId
   for (const p of Array.isArray(part.parts) ? part.parts : []) {
     const found = findHtmlAttachmentId(p)
     if (found) return found
@@ -120,8 +121,15 @@ async function readSubjectAndHtml(gmail, message) {
   const inline = message.payload && findHtmlPart(message.payload)
   const attachmentId = inline ? null : findHtmlAttachmentId(message.payload)
   if (!attachmentId) return extractSubjectAndHtml(message)
-  const res = await gmail.users.messages.attachments.get({ userId: 'me', messageId: message.id, id: attachmentId })
-  const html = decodeBase64Url(res.data && res.data.data)
+  // One unreadable body must not stop the whole fetch: that message falls
+  // back to its snippet, as before this was added.
+  let html = ''
+  try {
+    const res = await gmail.users.messages.attachments.get({ userId: 'me', messageId: message.id, id: attachmentId })
+    html = decodeBase64Url(res.data && res.data.data)
+  } catch (err) {
+    console.warn(`[gmail] could not fetch the body of message ${message.id}:`, err.message)
+  }
   const { subject, html: fallback } = extractSubjectAndHtml(message)
   return { subject, html: html || fallback }
 }
