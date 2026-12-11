@@ -4,6 +4,7 @@
 // until Evident's reports show a case booked under the lead's account number
 // (won_confirmed_at, set by confirmWonLeads during the Evident sync).
 const { sendEmail } = require('./email')
+const { normalizeDoctorName } = require('./evidentCrmSync')
 
 const REP_LEAD_STATUSES = ['Lead', 'Contacted', 'Proposal', 'Pending', 'Won', 'Lost']
 const OFFICE_EMAIL = 'media@aimdentallab.com'
@@ -60,8 +61,68 @@ async function notifyNumberAssigned(lead, repName) {
   }
 }
 
+// Same comparison the sync uses, also ignoring a leading "Dr".
+const nameKey = (name) => normalizeDoctorName(name).replace(/^dr /, '')
+
+// Run by the Evident sync (applyEvidentPlan) inside its transaction, with the
+// customer codes of the cases it just saved. A lead whose account number
+// shows up is now a doctor: it's linked to the CRM doctor holding that code
+// (the sync has just created it if it was new) and becomes Won for real.
+// When no single doctor can be picked — none holds the code, or several do
+// and none matches the lead's doctor or practice name — the lead is left
+// waiting and the code is reported, never guessed.
+async function confirmWonLeads(q, codes) {
+  const out = { confirmed: [], unmatched: [] }
+  const wanted = [...new Set((codes || []).filter(Boolean))]
+  if (!wanted.length) return out
+  // Lazy: evidentCaseSync requires this module.
+  const { isPlaceholderCustomer } = require('./evidentCaseSync')
+
+  const { rows: leads } = await q.query(
+    `SELECT id, doctor_name, clinic_name, evident_customer_code, status, converted_to_client_id,
+            assigned_to, phone, email, address
+       FROM leads WHERE evident_customer_code = ANY($1::text[])`,
+    [wanted],
+  )
+  for (const lead of leads) {
+    if (lead.converted_to_client_id) continue
+    const code = lead.evident_customer_code
+    const { rows } = await q.query(
+      'SELECT id, doctor_name FROM clients WHERE evident_customer_code = $1',
+      [code],
+    )
+    const holders = rows.filter((c) => !isPlaceholderCustomer(c.doctor_name))
+    const names = [lead.doctor_name, lead.clinic_name].filter(Boolean).map(nameKey)
+    const doctor = holders.length === 1 ? holders[0] : holders.find((c) => names.includes(nameKey(c.doctor_name)))
+    if (!doctor) { out.unmatched.push(code); continue }
+
+    await q.query(
+      `UPDATE leads SET status = 'Won', won_confirmed_at = NOW(), won_marked_at = COALESCE(won_marked_at, NOW()),
+         converted_to_client_id = $2, updated_at = NOW()
+       WHERE id = $1`,
+      [lead.id, doctor.id],
+    )
+    await q.query(
+      `UPDATE clients SET assigned_to = COALESCE(assigned_to, $2), original_lead_id = COALESCE(original_lead_id, $3),
+         phone = COALESCE(NULLIF(phone, ''), NULLIF($4, '')), email = COALESCE(NULLIF(email, ''), NULLIF($5, '')),
+         address = COALESCE(NULLIF(address, ''), NULLIF($6, '')), updated_at = NOW()
+       WHERE id = $1`,
+      [doctor.id, lead.assigned_to, lead.id, lead.phone || '', lead.email || '', lead.address || ''],
+    )
+    await q.query(
+      `INSERT INTO activities (entity_type, entity_id, type, description, created_by) VALUES
+       ('lead', $1, 'converted', $3, NULL),
+       ('client', $2, 'converted', $3, NULL)`,
+      [lead.id, doctor.id, `First case booked in Evident under ${code}: now a doctor`],
+    )
+    out.confirmed.push({ leadId: lead.id, clientId: doctor.id, code, doctorName: lead.doctor_name })
+  }
+  return out
+}
+
 module.exports = {
   REP_LEAD_STATUSES,
+  confirmWonLeads,
   OFFICE_EMAIL,
   leadDisplayStatus,
   needsAccountNumber,

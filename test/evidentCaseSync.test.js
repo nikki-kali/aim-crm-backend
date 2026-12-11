@@ -320,3 +320,38 @@ test('a new case whose Evident spelling matches no doctor goes to the one doctor
   assert.deepEqual(casesFiled, [['1', 'Manville Dental'], ['2', 'DR. ROBERT ADLER'], ['3', 'Dr. New Associate'], ['4', 'Dr. Brand New']])
   assert.deepEqual(clientsCreated, ['Dr. New Associate', 'Dr. Brand New'])
 })
+
+test('applying a day confirms waiting Won leads whose account number booked a case', async () => {
+  const db = require('../src/config/db')
+  const { applyEvidentPlan } = require('../src/services/evidentCaseSync')
+  const clients = [{ id: 'c1', doctor_name: 'DR. JANE SMITH', evident_customer_code: 'A3101' }]
+  const leads = [
+    { id: 'l1', doctor_name: 'Dr. Jane Smith', evident_customer_code: 'A3101', converted_to_client_id: null },
+    { id: 'l2', doctor_name: 'Dr. Nobody', evident_customer_code: 'A3102', converted_to_client_id: null },
+  ]
+  const leadUpdates = []
+  const fake = {
+    query: async (sql, params) => {
+      if (/FROM leads/.test(sql) && /ANY\(\$1/.test(sql)) return { rows: leads.filter((l) => params[0].includes(l.evident_customer_code)) }
+      if (/FROM clients WHERE evident_customer_code = \$1/.test(sql)) return { rows: clients.filter((c) => c.evident_customer_code === params[0]) }
+      if (/FROM clients/.test(sql)) return { rows: clients }
+      if (/^\s*UPDATE leads/.test(sql)) { leadUpdates.push(params[0]); return { rows: [] } }
+      if (/INSERT INTO cases/.test(sql)) return { rows: [{ id: 1 }] }
+      return { rows: [], rowCount: 0 }
+    },
+    release: () => {},
+  }
+  const connect = db.connect
+  db.connect = async () => fake
+  let out
+  try {
+    const row = (ref, code, customerName) => ({ ref, exists: false, evidentStatus: 'Input', code, customerName, salesperson: '', value: 0, bookedOn: '2026-12-10' })
+    out = await applyEvidentPlan({ date: '2026-12-10', closures: [], invoiceRows: [], skipped: [], notes: [], upserts: [
+      row('10', 'A3101', 'DR. JANE SMITH'),
+      row('11', 'A3102', 'Evismart Default Customer'), // placeholder: its code is not used
+    ] }, { rollback: true })
+  } finally { db.connect = connect }
+  assert.deepEqual(out.confirmedLeads, ['A3101 Dr. Jane Smith'])
+  assert.deepEqual(out.unmatchedLeadCodes, [])
+  assert.deepEqual(leadUpdates, ['l1'])
+})

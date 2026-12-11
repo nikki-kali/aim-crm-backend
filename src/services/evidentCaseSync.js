@@ -18,6 +18,7 @@ const { parseTable, repKeyFromSalesperson } = require('./evidentReport/parseEvid
 const { fetchEvidentEmailsInRange, isVerifiedEvident } = require('./evidentReport/gmailFetch')
 const { normalizeDoctorName, resolveRepId, isTestAccount, gmailDateBounds } = require('./evidentCrmSync')
 const { syncClientRevenue } = require('./clientRevenue')
+const { confirmWonLeads } = require('./repLeads')
 
 const REPORT_SUBJECTS = {
   booked: 'Cases Booked Today - AIM CRM',
@@ -329,6 +330,13 @@ async function applyEvidentPlan(plan, { rollback = false } = {}) {
         'UPDATE clients SET assigned_to = $1, updated_at = NOW() WHERE doctor_name = $2 AND assigned_to IS NULL', [repId, name])
       if (rowCount) (out.assignedClients = out.assignedClients || []).push(`${name} -> ${salesperson}`)
     }
+
+    // Sales rep app: a lead whose account number just booked a case is now a
+    // doctor (repLeads.confirmWonLeads). Placeholder customers' codes aren't theirs.
+    const bookedCodes = plan.upserts.filter((r) => r.code && !isPlaceholderCustomer(r.customerName)).map((r) => r.code)
+    const won = await confirmWonLeads(client, bookedCodes)
+    out.confirmedLeads = won.confirmed.map((c) => `${c.code} ${c.doctorName}`)
+    out.unmatchedLeadCodes = won.unmatched
 
     for (const c of plan.closures) {
       const { rows } = await client.query(
