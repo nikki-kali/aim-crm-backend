@@ -9,6 +9,18 @@ async function convertLeadToClient(leadId, { actorId = null } = {}) {
   if (!lead) return { notFound: true }
   if (lead.converted_to_client_id) return { alreadyConverted: true, clientId: lead.converted_to_client_id }
 
+  // A lead with an Evident account number becomes a doctor when Evident's
+  // reports show its first case (repLeads.confirmWonLeads, run by the sync),
+  // which links it to the doctor the sync creates. Creating a client here
+  // would make a duplicate, so it's only marked Won and left waiting.
+  if (lead.evident_customer_code) {
+    await db.query(
+      `UPDATE leads SET status='Won', won_marked_at=COALESCE(won_marked_at, NOW()), updated_at=NOW() WHERE id=$1`,
+      [lead.id]
+    )
+    return { pending: true }
+  }
+
   const { rows: clientRows } = await db.query(
     `INSERT INTO clients (doctor_name, clinic_name, brand, phone, email, referral_source,
      lead_source, notes, original_lead_id, assigned_to, total_revenue, case_count, created_at, updated_at)

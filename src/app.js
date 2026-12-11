@@ -5,6 +5,7 @@ const errorHandler = require('./middleware/errorHandler')
 
 const authRoutes = require('./routes/auth')
 const leadRoutes = require('./routes/leads')
+const repRoutes = require('./routes/rep')
 const clientRoutes = require('./routes/clients')
 const caseRoutes = require('./routes/cases')
 const alertRoutes = require('./routes/alerts')
@@ -92,6 +93,7 @@ app.use('/api/content-approval-decisions', contentApprovalDecisionsRoutes)
 app.use('/api/dashboard',       reportRoutes)
 app.use('/api/leads',           intakeRoutes)   // public capture — before auth-gated leads
 app.use('/api/leads',           leadRoutes)
+app.use('/api/rep',             repRoutes)      // sales rep app
 app.use('/api/clients',         clientRoutes)
 app.use('/api/cases',           caseRoutes)
 app.use('/api/clinics',         clinicRoutes)

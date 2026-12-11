@@ -1,0 +1,236 @@
+// HTTP-level tests for /api/rep with the database, email and account
+// numbering stubbed out, so nothing real is written or sent.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const path = require('path')
+const express = require('express')
+const jwt = require('jsonwebtoken')
+process.env.JWT_SECRET = 'rep-route-test-secret'
+
+const REP = { id: 'rep-1', email: 'williama@aimdentallab.com', name: 'William Alexander', role: 'sales_rep' }
+const OTHER_REP = { id: 'rep-2', email: 'yoel@khdentallab.com', name: 'Yoel', role: 'sales_rep' }
+const ADMIN = { id: 'admin-1', email: 'media@aimdentallab.com', name: 'Media', role: 'admin' }
+const STAFF = { id: 'staff-1', email: 'melai.rom@gmail.com', name: 'Melanie', role: 'staff' }
+const token = (u) => jwt.sign(u, process.env.JWT_SECRET)
+
+// ── in-memory state ─────────────────────────────────────────────────────────
+const state = {
+  leads: [], activities: [], emails: [], assignCalls: [], convertCalls: [], txLog: [],
+  clients: [], cases: [], invoices: [], latestShipped: [], extra: {},
+  assignResult: { code: 'A3101', reason: 'assigned' },
+}
+function reset() {
+  Object.assign(state, {
+    leads: [], activities: [], emails: [], assignCalls: [], convertCalls: [], txLog: [],
+    clients: [], cases: [], invoices: [], latestShipped: [], extra: {},
+    assignResult: { code: 'A3101', reason: 'assigned' },
+  })
+}
+
+function insertCols(sql) {
+  return sql.match(/INSERT INTO \w+\s*\(([^)]*)\)/i)[1].split(',').map((s) => s.trim())
+}
+
+// Shared fake for pool.query and the transaction client's query. Each
+// handler matches the SQL the route issues; anything unknown returns no rows.
+async function fakeQuery(sql, params = [], who = 'pool') {
+  state.txLog.push({ who, sql: sql.trim().split(/\s+/).slice(0, 3).join(' ') })
+  if (/^\s*(BEGIN|COMMIT|ROLLBACK)/i.test(sql)) return { rows: [] }
+  if (/^\s*INSERT INTO leads/i.test(sql)) {
+    const lead = { id: `lead-${state.leads.length + 1}`, evident_customer_code: null, won_marked_at: null, won_confirmed_at: null, converted_to_client_id: null, is_archived: false }
+    insertCols(sql).forEach((c, i) => { lead[c] = params[i] })
+    state.leads.push(lead)
+    return { rows: [{ ...lead }] }
+  }
+  if (/^\s*INSERT INTO activities/i.test(sql)) {
+    const a = {}
+    insertCols(sql).forEach((c, i) => { a[c] = params[i] })
+    state.activities.push(a)
+    return { rows: [a] }
+  }
+  if (/FROM leads/i.test(sql) && /FOR UPDATE/i.test(sql)) {
+    const l = state.leads.find((x) => x.id === params[0] && x.assigned_to === params[1])
+    return { rows: l ? [{ ...l }] : [] }
+  }
+  if (/^\s*UPDATE leads SET status/i.test(sql)) {
+    const l = state.leads.find((x) => x.id === params[1])
+    l.status = params[0]
+    if (/won_marked_at/.test(sql)) l.won_marked_at = params[0] === 'Won' ? (l.won_marked_at || 'now') : null
+    if (/last_contacted_at/.test(sql) && params[2] === true) l.last_contacted_at = 'now'
+    return { rows: [{ ...l }] }
+  }
+  if (/FROM leads/i.test(sql) && /evident_customer_code/.test(sql) && /WHERE id = \$1/.test(sql)) {
+    const l = state.leads.find((x) => x.id === params[0])
+    return { rows: l ? [{ ...l }] : [] }
+  }
+  if (/FROM leads/i.test(sql) && /assigned_to = \$1/i.test(sql)) {
+    return { rows: state.leads.filter((l) => l.assigned_to === params[0]).map((l) => ({ ...l })) }
+  }
+  if (/SELECT name FROM users/i.test(sql)) {
+    const u = [REP, OTHER_REP, ADMIN].find((x) => x.id === params[0])
+    return { rows: u ? [{ name: u.name }] : [] }
+  }
+  if (state.extra.handler) {
+    const r = await state.extra.handler(sql, params)
+    if (r) return r
+  }
+  return { rows: [] }
+}
+
+const txClient = { query: (sql, params) => fakeQuery(sql, params, 'tx'), release() {} }
+
+function stub(rel, exports) {
+  const p = path.join(__dirname, rel)
+  require.cache[require.resolve(p)] = { id: p, filename: p, loaded: true, exports }
+}
+stub('../src/config/db.js', { query: (sql, params) => fakeQuery(sql, params, 'pool'), connect: async () => txClient })
+stub('../src/services/email.js', { sendEmail: async (msg) => { state.emails.push(msg) } })
+stub('../src/services/accountNumbers.js', {
+  assignAccountNumber: async (q, leadId) => {
+    state.assignCalls.push({ q, leadId })
+    if (state.assignResult.reason === 'assigned') state.leads.find((l) => l.id === leadId).evident_customer_code = state.assignResult.code
+    return state.assignResult
+  },
+  nextNumberInSeries: () => 'A3101',
+})
+stub('../src/services/leadConversion.js', { convertLeadToClient: async (id) => { state.convertCalls.push(id); return { client: { id: 'c-x' } } } })
+
+const route = require('../src/routes/rep')
+
+async function withServer(fn) {
+  const app = express()
+  app.use(express.json())
+  app.use('/api/rep', route)
+  app.use((err, req, res, next) => res.status(err.status || 500).json({ error: err.message })) // eslint-disable-line no-unused-vars
+  const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)) })
+  const base = `http://127.0.0.1:${server.address().port}/api/rep`
+  const call = async (method, url, user, body) => {
+    const res = await fetch(base + url, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(user ? { Authorization: `Bearer ${token(user)}` } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    const text = await res.text()
+    let json = null
+    try { json = JSON.parse(text) } catch { json = text }
+    return { status: res.status, body: json, headers: res.headers }
+  }
+  try { await fn(call) } finally { server.close() }
+}
+
+const NEW_LEAD = { doctor_name: 'Dr. Test', clinic_name: 'Test Dental', brand: 'Aim Dental', phone: '718', email: 't@x.com', address: '1 Main', notes: 'hi' }
+
+test('scoping: staff is refused, admin needs rep_id, no token is 401', async () => {
+  reset()
+  await withServer(async (call) => {
+    assert.equal((await call('GET', '/leads', STAFF)).status, 403)
+    const a = await call('GET', '/leads', ADMIN)
+    assert.equal(a.status, 400)
+    assert.equal(a.body.error, 'rep_id is required')
+    assert.equal((await call('GET', '/leads?rep_id=rep-1', ADMIN)).status, 200)
+    assert.equal((await call('GET', '/leads')).status, 401)
+  })
+})
+
+test('POST /leads validates doctor name and brand', async () => {
+  reset()
+  await withServer(async (call) => {
+    assert.equal((await call('POST', '/leads', REP, { ...NEW_LEAD, doctor_name: ' ' })).status, 400)
+    assert.equal((await call('POST', '/leads', REP, { ...NEW_LEAD, brand: 'Other Lab' })).status, 400)
+    assert.equal(state.leads.length, 0)
+  })
+})
+
+test('POST /leads saves the lead for the rep, numbers it in the same transaction, emails media@ once', async () => {
+  reset()
+  await withServer(async (call) => {
+    const r = await call('POST', '/leads', REP, NEW_LEAD)
+    assert.equal(r.status, 201)
+    assert.equal(r.body.evident_customer_code, 'A3101')
+    assert.equal(r.body.display_status, 'Lead')
+    assert.equal(state.leads[0].assigned_to, 'rep-1')
+    assert.equal(state.leads[0].status, 'Lead')
+    assert.equal(state.assignCalls.length, 1)
+    assert.equal(state.assignCalls[0].q, txClient)
+    const order = state.txLog.filter((x) => x.who === 'tx').map((x) => x.sql.split(' ')[0])
+    assert.deepEqual([order[0], order[order.length - 1]], ['BEGIN', 'COMMIT'])
+    assert.equal(state.emails.length, 1)
+    assert.equal(state.emails[0].to, 'media@aimdentallab.com')
+    assert.match(state.emails[0].subject, /^New lead for Evident: A3101 Dr\. Test \(William Alexander\)$/)
+  })
+})
+
+test('POST /leads with no series yet: saved, no number, no email', async () => {
+  reset()
+  state.assignResult = { code: null, reason: 'no-series' }
+  await withServer(async (call) => {
+    const r = await call('POST', '/leads', REP, NEW_LEAD)
+    assert.equal(r.status, 201)
+    assert.equal(r.body.evident_customer_code, null)
+    assert.equal(state.emails.length, 0)
+  })
+})
+
+test('GET /leads lists only the rep\'s own leads with display status', async () => {
+  reset()
+  state.leads.push(
+    { id: 'l1', doctor_name: 'Dr. A', assigned_to: 'rep-1', status: 'Won', won_confirmed_at: null },
+    { id: 'l2', doctor_name: 'Dr. B', assigned_to: 'rep-2', status: 'Lead' },
+  )
+  await withServer(async (call) => {
+    const r = await call('GET', '/leads', REP)
+    assert.equal(r.status, 200)
+    assert.deepEqual(r.body.map((l) => l.id), ['l1'])
+    assert.equal(r.body[0].display_status, 'Won – waiting for first case')
+  })
+})
+
+test('PUT /leads/:id/status: bad status 400, another rep\'s lead 404', async () => {
+  reset()
+  state.leads.push({ id: 'l2', doctor_name: 'Dr. B', assigned_to: 'rep-2', status: 'Lead', evident_customer_code: null })
+  await withServer(async (call) => {
+    assert.equal((await call('PUT', '/leads/l2/status', REP, { status: 'Maybe' })).status, 400)
+    assert.equal((await call('PUT', '/leads/l2/status', REP, { status: 'Contacted' })).status, 404)
+    assert.equal(state.leads[0].status, 'Lead')
+  })
+})
+
+test('PUT status Won marks it waiting and never converts to a client', async () => {
+  reset()
+  state.leads.push({ id: 'l1', doctor_name: 'Dr. A', assigned_to: 'rep-1', status: 'Proposal', evident_customer_code: 'A3101' })
+  await withServer(async (call) => {
+    const r = await call('PUT', '/leads/l1/status', REP, { status: 'Won' })
+    assert.equal(r.status, 200)
+    assert.equal(r.body.display_status, 'Won – waiting for first case')
+    assert.equal(state.leads[0].won_marked_at, 'now')
+    assert.equal(state.convertCalls.length, 0)
+    assert.equal(state.assignCalls.length, 0)
+    assert.equal(state.emails.length, 0)
+    assert.ok(state.activities.some((a) => a.type === 'status_change' && a.description === 'Status changed to Won'))
+  })
+})
+
+test('PUT Lead -> Contacted on an unnumbered lead assigns a number and emails media@', async () => {
+  reset()
+  state.leads.push({ id: 'l1', doctor_name: 'Dr. A', assigned_to: 'rep-1', status: 'Lead', evident_customer_code: null })
+  await withServer(async (call) => {
+    const r = await call('PUT', '/leads/l1/status', REP, { status: 'Contacted' })
+    assert.equal(r.status, 200)
+    assert.equal(r.body.evident_customer_code, 'A3101')
+    assert.equal(state.assignCalls.length, 1)
+    assert.equal(state.assignCalls[0].q, txClient)
+    assert.equal(state.leads[0].last_contacted_at, 'now')
+    assert.equal(state.emails.length, 1)
+    assert.equal(state.emails[0].to, 'media@aimdentallab.com')
+  })
+})
+
+test('PUT status on a lead whose first case already booked is refused', async () => {
+  reset()
+  state.leads.push({ id: 'l1', doctor_name: 'Dr. A', assigned_to: 'rep-1', status: 'Won', evident_customer_code: 'A3101', won_confirmed_at: '2026-12-14', converted_to_client_id: 'c1' })
+  await withServer(async (call) => {
+    assert.equal((await call('PUT', '/leads/l1/status', REP, { status: 'Lost' })).status, 409)
+    assert.equal(state.leads[0].status, 'Won')
+  })
+})
+
