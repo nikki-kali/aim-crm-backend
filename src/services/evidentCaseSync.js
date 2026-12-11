@@ -66,11 +66,23 @@ const HISTORY_LOADED_THROUGH = '2026-11-25'
 const MIN_OPEN_SHARE = 0.9
 const MAX_CLOSURES_PER_DAY = 75
 
-// Reps whose doctors the sync files under them when a new case shows them as
-// the salesperson and the doctor has no rep in the CRM yet (never moves a
-// doctor from one rep to another). Yoel Klein (user, 2026-12-08): his Daily
-// Sales Report and Ben's follow-up list read his doctors from the CRM.
-const ASSIGN_UNASSIGNED_TO = new Set(['yoel'])
+// A doctor with no rep in the CRM gets the rep Evident names as a case's
+// salesperson, for any rep resolveRepId knows (never moves a doctor from one
+// rep to another). Yoel only from 2026-12-08; every rep from 2026-12-12 (user:
+// the CRM should carry the reps Evident assigns).
+
+// Evident's placeholder customer: a scan arrives under it and is later moved
+// to the real doctor in Evident.
+const isPlaceholderCustomer = (name) => /evismart\s+default\s+customer/i.test(String(name || ''))
+
+// True when an existing case should be filed under another doctor: Evident now
+// names a real doctor for it, and the CRM has it under the placeholder or under
+// another customer code than Evident's (the case was moved in Evident).
+function needsRefiling(rec, currentClient, currentCode) {
+  if (!rec.code || !rec.customerName || isPlaceholderCustomer(rec.customerName)) return false
+  if (isTestAccount(rec.customerName, rec.code)) return false
+  return isPlaceholderCustomer(currentClient) || Boolean(currentCode && currentCode !== rec.code)
+}
 
 const num = (s) => {
   const n = parseFloat(String(s == null ? '' : s).replace(/[,$]/g, '').trim())
@@ -113,6 +125,9 @@ function parseCaseReport(html) {
       bookedOn: day(get(r, col.booked)),
       arrivedOn: day(get(r, col.arrived)),
       shipDate: day(get(r, col.ship)),
+      // The report has a Last (Shipping) column and it is empty for this case
+      // (Evident clears it, e.g. when a case is put on hold).
+      shipBlank: col.ship >= 0 && get(r, col.ship) === '',
       evidentStatus: status,
     })
   }
@@ -160,6 +175,9 @@ function planEvidentDay({ date, booked = null, sent = null, open = null, invoice
       const next = { ...prev }
       for (const [k, v] of Object.entries(c)) if (v !== null && v !== '' && v !== undefined) next[k] = v
       if (c.evidentStatus) next.statusSource = source
+      // Only the Open Cases snapshot (evening or midday) clears a ship date:
+      // a booked-today row can be blank before Evident sets one.
+      if (source === 'open-cases') next.clearShip = Boolean(c.shipBlank)
       merged.set(c.ref, next)
     }
   }
@@ -222,23 +240,60 @@ async function applyEvidentPlan(plan, { rollback = false } = {}) {
       `INSERT INTO case_status_events (case_id, evident_case_number, from_status, to_status, status_date, source)
        VALUES ($1,$2,$3,$4,$5,$6)`, [caseId, ref, from, to, plan.date, source])
 
+    // The doctor (exact clients.doctor_name) a case row belongs under, creating
+    // the doctor if the CRM has none. byCode (for a case moved in Evident):
+    // first the CRM doctor already holding that customer code, when there is
+    // exactly one, or the one whose name matches Evident's among several.
+    const clientFor = async (r, { byCode = false } = {}) => {
+      if (CLIENT_FOR_CODE[r.code]) return CLIENT_FOR_CODE[r.code]
+      const { rows: clients } = await client.query('SELECT doctor_name, evident_customer_code FROM clients')
+      const sameName = (c) => normalizeDoctorName(c.doctor_name) === normalizeDoctorName(r.customerName)
+      if (byCode) {
+        const withCode = clients.filter((c) => c.evident_customer_code === r.code && !isPlaceholderCustomer(c.doctor_name))
+        const pick = withCode.length === 1 ? withCode[0] : withCode.find(sameName)
+        if (pick) return pick.doctor_name
+      }
+      const match = clients.find(sameName)
+      if (match) return match.doctor_name
+      await client.query(
+        `INSERT INTO clients (doctor_name, brand, total_revenue, case_count, assigned_to, evident_customer_code, created_at, updated_at)
+         VALUES ($1,$2,0,0,$3,$4,NOW(),NOW())`,
+        [r.customerName, brandFromCode(r.code), await resolveRepId(r.salesperson, client), r.code || null])
+      out.newClients.push(`${r.code} ${r.customerName}`)
+      return r.customerName
+    }
+    const repFor = new Map() // doctor_name -> an Evident salesperson naming a known rep
+
     for (const r of plan.upserts) {
       const stage = r.evidentStatus ? STATUS_TO_STAGE[r.evidentStatus] : null
       if (r.exists) {
         const { rows } = await client.query(
-          `UPDATE cases SET
-             patient = COALESCE(NULLIF($2,''), patient), product = COALESCE(NULLIF($3,''), product),
-             value = COALESCE($4, value), evident_customer_code = COALESCE(NULLIF($5,''), evident_customer_code),
-             booked_on = COALESCE($6, booked_on), arrived_on = COALESCE($7, arrived_on), ship_date = COALESCE($8, ship_date),
-             evident_status = COALESCE($9, evident_status), status = COALESCE($10, status),
-             wip_value = GREATEST(COALESCE($4, value) - COALESCE(billed_value,0), 0),
+          `UPDATE cases c SET
+             patient = COALESCE(NULLIF($2,''), c.patient), product = COALESCE(NULLIF($3,''), c.product),
+             value = COALESCE($4, c.value), evident_customer_code = COALESCE(NULLIF($5,''), c.evident_customer_code),
+             booked_on = COALESCE($6, c.booked_on), arrived_on = COALESCE($7, c.arrived_on),
+             ship_date = CASE WHEN $11 THEN NULL ELSE COALESCE($8, c.ship_date) END,
+             evident_status = COALESCE($9, c.evident_status), status = COALESCE($10, c.status),
+             wip_value = GREATEST(COALESCE($4, c.value) - COALESCE(c.billed_value,0), 0),
              evident_synced_at = NOW(), updated_at = NOW()
-           WHERE evident_case_number = $1
-           RETURNING id, client_name`,
-          [r.ref, r.patient, r.product, r.value, r.code, r.bookedOn, r.arrivedOn, r.shipDate, r.evidentStatus, stage])
+           FROM (SELECT id, evident_customer_code AS old_code FROM cases WHERE evident_case_number = $1) o
+           WHERE c.id = o.id
+           RETURNING c.id, c.client_name, o.old_code`,
+          [r.ref, r.patient, r.product, r.value, r.code, r.bookedOn, r.arrivedOn, r.shipDate, r.evidentStatus, stage, Boolean(r.clearShip)])
         if (!rows[0]) continue
         out.updated++
-        touched.add(rows[0].client_name)
+        let clientName = rows[0].client_name
+        if (needsRefiling(r, clientName, rows[0].old_code)) {
+          const target = await clientFor(r, { byCode: true })
+          if (target && target !== clientName) {
+            await client.query('UPDATE cases SET client_name = $1, brand = $2, updated_at = NOW() WHERE id = $3', [target, brandFromCode(r.code), rows[0].id])
+            ;(out.refiled = out.refiled || []).push(`${r.ref}: ${clientName} -> ${target}`)
+            touched.add(clientName)
+            clientName = target
+          }
+        }
+        touched.add(clientName)
+        if (repKeyFromSalesperson(r.salesperson) && !isPlaceholderCustomer(clientName)) repFor.set(clientName, r.salesperson)
         if (r.evidentStatus && r.evidentStatus !== r.fromStatus) {
           out.statusChanges++
           await event(rows[0].id, r.ref, r.fromStatus, r.evidentStatus, r.statusSource)
@@ -246,23 +301,8 @@ async function applyEvidentPlan(plan, { rollback = false } = {}) {
         continue
       }
       // A case new to the CRM: file it under its doctor, creating the doctor if needed.
-      const { rows: clients } = await client.query('SELECT doctor_name FROM clients')
-      let clientName = CLIENT_FOR_CODE[r.code] || (clients.find((c) => normalizeDoctorName(c.doctor_name) === normalizeDoctorName(r.customerName)) || {}).doctor_name
-      if (!clientName) {
-        clientName = r.customerName
-        await client.query(
-          `INSERT INTO clients (doctor_name, brand, total_revenue, case_count, assigned_to, evident_customer_code, created_at, updated_at)
-           VALUES ($1,$2,0,0,$3,$4,NOW(),NOW())`,
-          [clientName, brandFromCode(r.code), await resolveRepId(r.salesperson), r.code || null])
-        out.newClients.push(`${r.code} ${clientName}`)
-      } else if (ASSIGN_UNASSIGNED_TO.has(repKeyFromSalesperson(r.salesperson))) {
-        const repId = await resolveRepId(r.salesperson)
-        if (repId) {
-          const { rowCount } = await client.query(
-            'UPDATE clients SET assigned_to = $1, updated_at = NOW() WHERE doctor_name = $2 AND assigned_to IS NULL', [repId, clientName])
-          if (rowCount) (out.assignedClients = out.assignedClients || []).push(`${r.code} ${clientName}`)
-        }
-      }
+      const clientName = await clientFor(r)
+      if (repKeyFromSalesperson(r.salesperson) && !isPlaceholderCustomer(clientName)) repFor.set(clientName, r.salesperson)
       const value = r.value || 0
       const { rows } = await client.query(
         `INSERT INTO cases (case_number, evident_case_number, client_name, brand, case_type, patient, product, value, billed_value, wip_value,
@@ -275,6 +315,15 @@ async function applyEvidentPlan(plan, { rollback = false } = {}) {
       out.inserted++
       touched.add(clientName)
       if (r.evidentStatus) { out.statusChanges++; await event(rows[0].id, r.ref, null, r.evidentStatus, r.statusSource) }
+    }
+
+    // Doctors with no rep get the one Evident names (see above).
+    for (const [name, salesperson] of repFor) {
+      const repId = await resolveRepId(salesperson, client)
+      if (!repId) continue
+      const { rowCount } = await client.query(
+        'UPDATE clients SET assigned_to = $1, updated_at = NOW() WHERE doctor_name = $2 AND assigned_to IS NULL', [repId, name])
+      if (rowCount) (out.assignedClients = out.assignedClients || []).push(`${name} -> ${salesperson}`)
     }
 
     for (const c of plan.closures) {
@@ -386,6 +435,61 @@ async function fetchMiddayOpenCases(date) {
   return msgs[0] ? parseCaseReport(msgs[0].html) : null
 }
 
+// "New Clients - Contact Info (Daily)" (to media@, each evening): despite its
+// name, one row per customer that booked that day, with Evident's email(s),
+// phone and mobile. Read after each real daily sync to fill a CRM doctor's
+// blank phone or email (never overwrites one already there) (user, 2026-12-12).
+const CONTACT_SUBJECT = 'New Clients - Contact Info (Daily)'
+
+// [{ code, name, email, phone }]: the first address of the email cell, and the
+// phone, else the mobile. null when the email has no readable table.
+function parseContactReport(html) {
+  const table = parseTable(String(html || ''))
+  if (!table) return null
+  const h = table.headers.map((x) => x.trim())
+  const at = (n) => h.indexOf(n)
+  const code = at('Customer Code')
+  if (code < 0) return null
+  const get = (r, i) => (i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : '')
+  const rows = []
+  for (const r of table.rows) {
+    const c = get(r, code)
+    if (!c || c.toUpperCase() === 'EVISMART') continue
+    const email = (get(r, at('Customer Email')).split(/[\s,;]+/).find((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) || '').toLowerCase()
+    rows.push({ code: c, name: get(r, at('Customer Name')), email, phone: get(r, at('Customer Phone')) || get(r, at('Customer Mobile')) })
+  }
+  return rows
+}
+
+// Fills blank phone/email on every CRM doctor holding each row's customer code.
+// Returns ["KH2102 DR. ROBERT ADLER: phone, email", ...] for what it filled.
+async function fillClientContacts(rows, q = db) {
+  const filled = []
+  for (const r of rows || []) {
+    if (!r.email && !r.phone) continue
+    const { rows: done } = await q.query(
+      `WITH before AS (
+         SELECT id, COALESCE(phone,'') = '' AND $2 <> '' AS fill_phone, COALESCE(email,'') = '' AND $3 <> '' AS fill_email
+         FROM clients WHERE evident_customer_code = $1)
+       UPDATE clients cl SET
+         phone = CASE WHEN b.fill_phone THEN $2 ELSE cl.phone END,
+         email = CASE WHEN b.fill_email THEN $3 ELSE cl.email END,
+         updated_at = NOW()
+       FROM before b WHERE cl.id = b.id AND (b.fill_phone OR b.fill_email)
+       RETURNING cl.doctor_name, b.fill_phone, b.fill_email`,
+      [r.code, r.phone || '', r.email || ''])
+    for (const d of done) filled.push(`${r.code} ${d.doctor_name}: ${[d.fill_phone && 'phone', d.fill_email && 'email'].filter(Boolean).join(', ')}`)
+  }
+  return filled
+}
+
+async function fetchContactReport(date) {
+  const found = (await fetchEvidentEmailsInRange(`subject:"${CONTACT_SUBJECT}" ${gmailDateBounds(date)}`))
+    .filter((m) => m.date === date && String(m.subject || '').trim() === CONTACT_SUBJECT)
+  const msgs = found.filter((m) => isTrustedReport(m, date)).sort((a, b) => (b.internalDate || 0) - (a.internalDate || 0))
+  return msgs[0] ? parseContactReport(msgs[0].html) : null
+}
+
 // The midday update for today: status changes and new cases from the midday
 // Open Cases snapshot. No closures and no billing (the evening reports and the
 // next morning's sync do those).
@@ -409,7 +513,7 @@ async function currentEvidentCases() {
 }
 
 // One day, start to finish. `apply: false` works everything out and writes nothing.
-async function syncEvidentCasesForDate(date, { apply = true } = {}) {
+async function syncEvidentCasesForDate(date, { apply = true, fetchContacts = fetchContactReport } = {}) {
   const reports = await fetchEvidentDay(date)
   const plan = planEvidentDay({ date, ...reports, current: await currentEvidentCases() })
   const changes = plan.upserts.filter((u) => u.evidentStatus && u.evidentStatus !== u.fromStatus)
@@ -430,6 +534,15 @@ async function syncEvidentCasesForDate(date, { apply = true } = {}) {
   if (!apply) return summary
   summary.applied = await applyEvidentPlan(plan)
   summary.problems = await checkEvidentDay(plan, reports)
+  // Contact info is extra: a missing email or a failure here never fails the day.
+  try {
+    const contacts = await fetchContacts(date)
+    summary.applied.contactsFilled = contacts ? await fillClientContacts(contacts) : []
+    if (!contacts) summary.applied.contactsNote = `No "${CONTACT_SUBJECT}" email for ${date}.`
+  } catch (err) {
+    console.error('[evident-case-sync] contact info not applied:', err)
+    summary.applied.contactsNote = `Contact info for ${date} was not applied: ${err.message}`
+  }
   return summary
 }
 
@@ -437,4 +550,5 @@ module.exports = {
   MIDDAY_OPEN_SUBJECT, syncEvidentMiddayForDate,
   REPORT_SUBJECTS, MAX_CLOSURES_PER_DAY, STATUS_TO_STAGE, PROTECTED_CLIENTS, CLIENT_FOR_CODE, HISTORY_LOADED_THROUGH,
   isTrustedReport, parseCaseReport, parseInvoiceReport, planEvidentDay, applyEvidentPlan, checkEvidentDay, syncEvidentCasesForDate, isOpen,
+  CONTACT_SUBJECT, parseContactReport, fillClientContacts, isPlaceholderCustomer, needsRefiling,
 }

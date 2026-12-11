@@ -28,10 +28,11 @@ test('a case report reads one case per row, its status from the filled status co
   assert.equal(r.consistent, true)
   assert.deepEqual(r.cases[0], {
     ref: '10061', patient: 'TROUCHEN, JOCELYN', code: 'A1199', customerName: 'KINGSBROOK JEWISH MEDICAL CTR.', salesperson: '',
-    product: 'Denture Repair', value: 50.99, bookedOn: '2026-11-25', arrivedOn: '2026-11-25', shipDate: '2026-12-02', evidentStatus: 'Arrived',
+    product: 'Denture Repair', value: 50.99, bookedOn: '2026-11-25', arrivedOn: '2026-11-25', shipDate: '2026-12-02', shipBlank: false, evidentStatus: 'Arrived',
   })
   assert.equal(r.cases[1].evidentStatus, 'Held')
   assert.equal(r.cases[1].shipDate, null, 'a held case has no dispatch date')
+  assert.equal(r.cases[1].shipBlank, true)
   assert.equal(r.cases[2].evidentStatus, 'New')
 })
 
@@ -228,4 +229,60 @@ test('a real run emails only the days where the CRM and Evident disagree', () =>
   const { subject, html } = buildSyncEmail([off], { apply: true })
   assert.match(subject, /disagree \(2026-11-27\)/)
   assert.match(html, /Evident lists 640/)
+})
+
+test('only Open Cases clears a ship date: a blank one there means Evident removed it', () => {
+  const current = new Map([['10124', { evident_status: 'Arrived' }], ['10061', { evident_status: 'Arrived' }]])
+  const open = openCases([
+    caseRow('10124', 'LOPEZ, LISBELT', 'A1292', 'WYCKOFF HOSPITAL', 'Crown', '10', '2026-11-25', '', 'Held'),
+    caseRow('10061', 'TROUCHEN, JOCELYN', 'A1199', 'KINGSBROOK JEWISH MEDICAL CTR.', 'Denture Repair', '50.99', '2026-11-25', '2026-12-03', 'Arrived'),
+  ])
+  const byRef = Object.fromEntries(planEvidentDay({ date: '2026-11-26', booked: parseCaseReport(booked), open, current, closeMissing: false }).upserts.map((u) => [u.ref, u]))
+  assert.equal(byRef['10124'].clearShip, true, 'held, no ship date in tonight\'s Open Cases')
+  assert.equal(byRef['10061'].clearShip, false)
+  assert.equal(byRef['10061'].shipDate, '2026-12-03')
+  const bookedOnly = planEvidentDay({ date: '2026-11-26', booked: parseCaseReport(booked), current }).upserts.find((u) => u.ref === '10124')
+  assert.equal(Boolean(bookedOnly.clearShip), false, 'a booked-today row never clears one')
+})
+
+test('a case is re-filed when Evident moves it from the placeholder or to another customer code', () => {
+  const { needsRefiling, isPlaceholderCustomer } = require('../src/services/evidentCaseSync')
+  assert.equal(isPlaceholderCustomer('Dr. Evismart default customer'), true)
+  assert.equal(isPlaceholderCustomer('Dr. Ehab Samaan'), false)
+  const moved = { code: 'A1304', customerName: 'Dr. Ehab Samaan' }
+  assert.equal(needsRefiling(moved, 'Dr. Evismart default customer', 'A1304'), true, 'still under the placeholder')
+  assert.equal(needsRefiling(moved, 'Dr. Someone Else', 'A1301'), true, 'moved to another code in Evident')
+  assert.equal(needsRefiling(moved, 'Dr. Ehab Samaan', 'A1304'), false)
+  assert.equal(needsRefiling(moved, 'Dr. Ehab Samaan', null), false)
+  assert.equal(needsRefiling({ code: 'EVISMART', customerName: 'Dr. Evismart default customer' }, 'Dr. Evismart default customer', 'EVISMART'), false, 'not moved yet')
+  assert.equal(needsRefiling({ code: 'A10101', customerName: 'AIM TEST' }, 'Dr. Evismart default customer', 'A1'), false, 'never onto the test account')
+  assert.equal(needsRefiling({ code: 'A1304', customerName: '' }, 'Dr. Evismart default customer', 'A1304'), false, 'no doctor name to file it under')
+})
+
+test('New Clients - Contact Info reads each customer\'s first email and phone (else mobile)', () => {
+  const { parseContactReport } = require('../src/services/evidentCaseSync')
+  const html = evidentTable(['Ref', 'Customer', 'First Booking', 'Customer Name', 'Customer Email', 'Customer Phone', 'Customer Mobile', 'Customer Company', 'Customer Code'], [
+    ['KH2132', 'KH2132 - ALEXANDER,', '2026-12-10', 'DR. ALEXANDER', 'abhuiyan@harmonyhealthcareli.org, HHLI-AP@harmonyhealthcareli.org', '(516) 623-3600', '', 'KINGS', 'KH2132'],
+    ['A1115', 'A1115 - , BFCC LINDEN', '2026-12-10', 'BFCC LINDEN', '', '', '718-240-5021', '', 'A1115'],
+    ['EVISMART', 'EVISMART - default customer', '2026-12-10', 'Dr. Evismart default customer', '', '', '', '', 'EVISMART'],
+    ['A1172', 'A1172', '2026-12-10', 'DR. CHARLES GRANNUM', 'not an email', '718-783-6228', '', '', 'A1172'],
+  ])
+  assert.deepEqual(parseContactReport(html), [
+    { code: 'KH2132', name: 'DR. ALEXANDER', email: 'abhuiyan@harmonyhealthcareli.org', phone: '(516) 623-3600' },
+    { code: 'A1115', name: 'BFCC LINDEN', email: '', phone: '718-240-5021' },
+    { code: 'A1172', name: 'DR. CHARLES GRANNUM', email: '', phone: '718-783-6228' },
+  ])
+  assert.equal(parseContactReport('<p>none</p>'), null)
+})
+
+test('contact info fills only blank fields, per customer code', async () => {
+  const { fillClientContacts } = require('../src/services/evidentCaseSync')
+  const calls = []
+  const q = { query: async (sql, params) => { calls.push(params); return { rows: params[0] === 'KH2132' ? [{ doctor_name: 'DR.  ALEXANDER', fill_phone: true, fill_email: false }] : [] } } }
+  const out = await fillClientContacts([
+    { code: 'KH2132', email: 'a@b.org', phone: '(516) 623-3600' },
+    { code: 'A1', email: '', phone: '' },
+  ], q)
+  assert.deepEqual(out, ['KH2132 DR.  ALEXANDER: phone'])
+  assert.equal(calls.length, 1, 'a row with nothing to give is not written')
 })
