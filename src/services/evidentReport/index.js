@@ -338,9 +338,15 @@ async function runEvidentReport({ requireEviSmart = false, resend = false, runDa
 // pipeline. Does NOT check evident_report_log for a same-day duplicate
 // the way runEvidentReport does — sending a fresh preview is harmless and
 // repeatable; only the real send (on approval) is duplicate-guarded.
-async function sendEvidentReportForApproval() {
+// With `previewTo` (routes/reports.js POST /evident-report/preview): the same
+// email, marked PREVIEW, sent only to that address, with no approval button or
+// token (user, 2026-12-11: check a corrected dashboard in media@ before it goes
+// to leadership). A day already logged is left out of the history, as on a
+// re-send, so the chart does not count it twice.
+async function sendEvidentReportForApproval({ previewTo } = {}) {
   const runDate = lastBusinessDayEasternDateString()
-  const historyRows = await getHistory()
+  const loggedHistory = await getHistory()
+  const historyRows = previewTo ? loggedHistory.filter((r) => r.date !== runDate) : loggedHistory
   const allMessages = await fetchEvidentEmails()
   const messages = allMessages.filter((m) => m.date === runDate)
   const aggregate = parseAndAggregate(messages, { runDate })
@@ -354,6 +360,11 @@ async function sendEvidentReportForApproval() {
   await applyLabTotals(aggregate, allMessages, runDate)
   const repGoals = applyEviSmartNewDoctors(applyEvidentMtdToGoals(await fetchRepGoalsWithProgress(runDate), aggregate.companyMtdBilledByRep), eviDay.extras)
   const { subject, html } = buildCombinedLeadershipEmail(aggregate, historyRows, repGoals, {})
+
+  if (previewTo) {
+    await sendEmail({ to: [previewTo], subject: `PREVIEW - ${subject}`, html })
+    return { subject, runDate }
+  }
 
   const token = await createApprovalToken({ reportType: 'evident-report', reportDate: runDate })
   const approveUrl = buildApproveUrl(token)

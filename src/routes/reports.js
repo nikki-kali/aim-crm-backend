@@ -532,6 +532,23 @@ router.post('/evident-report/resend', auth, requireAdmin, async (req, res, next)
   } catch (err) { next(err) }
 })
 
+// POST /api/reports/evident-report/preview — admin-only, body { to }: the
+// last business day's Leadership Dashboard, marked PREVIEW, to media@ or the
+// approver only (user, 2026-12-11), with no approval button. Answers 202 and
+// builds in the background (it takes minutes). Nothing goes to leadership and
+// nothing is logged; the corrected send to leadership is /evident-report/resend.
+const DASHBOARD_PREVIEW_TO = ['media@aimdentallab.com', APPROVER_EMAIL]
+router.post('/evident-report/preview', auth, requireAdmin, async (req, res, next) => {
+  try {
+    const to = String((req.body && req.body.to) || '').trim().toLowerCase()
+    if (!DASHBOARD_PREVIEW_TO.includes(to)) return res.status(400).json({ error: `to must be one of ${DASHBOARD_PREVIEW_TO.join(', ')}` })
+    res.status(202).json({ accepted: true, message: `Building the dashboard preview for ${to}; it takes a few minutes.` })
+    sendEvidentReportForApproval({ previewTo: to })
+      .then((r) => console.log(`[reports] dashboard preview sent to ${to}: ${r.subject}`))
+      .catch((err) => console.error(`[reports] dashboard preview to ${to} failed:`, err))
+  } catch (err) { next(err) }
+})
+
 // POST /api/reports/evident-report/send-for-approval — admin-only. Emails
 // APPROVER_EMAIL a preview with an "Approve & Send" button instead of
 // sending to real leadership directly — see services/reportApproval.js.
