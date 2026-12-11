@@ -286,3 +286,37 @@ test('contact info fills only blank fields, per customer code', async () => {
   assert.deepEqual(out, ['KH2132 DR.  ALEXANDER: phone'])
   assert.equal(calls.length, 1, 'a row with nothing to give is not written')
 })
+
+test('a new case whose Evident spelling matches no doctor goes to the one doctor holding its code', async () => {
+  const db = require('../src/config/db')
+  const { applyEvidentPlan } = require('../src/services/evidentCaseSync')
+  const clients = [
+    { doctor_name: 'Manville Dental', evident_customer_code: 'KH2110' },
+    { doctor_name: 'Dr. Evismart default customer', evident_customer_code: 'EVISMART' },
+    { doctor_name: 'DR. ROBERT ADLER', evident_customer_code: 'KH2102' },
+    { doctor_name: 'DR. Anna ADLER', evident_customer_code: 'KH2102' },
+  ]
+  const casesFiled = [], clientsCreated = []
+  const fake = {
+    query: async (sql, params) => {
+      if (/INSERT INTO clients/.test(sql)) { clientsCreated.push(params[0]); clients.push({ doctor_name: params[0], evident_customer_code: params[3] }); return { rows: [] } }
+      if (/FROM clients/.test(sql)) return { rows: clients }
+      if (/INSERT INTO cases/.test(sql)) { casesFiled.push([params[1], params[2]]); return { rows: [{ id: casesFiled.length }] } }
+      return { rows: [], rowCount: 0 }
+    },
+    release: () => {},
+  }
+  const connect = db.connect
+  db.connect = async () => fake
+  try {
+    const row = (ref, code, customerName) => ({ ref, exists: false, evidentStatus: 'Input', code, customerName, salesperson: '', value: 0, bookedOn: '2026-12-10' })
+    await applyEvidentPlan({ date: '2026-12-10', closures: [], invoiceRows: [], skipped: [], notes: [], upserts: [
+      row('1', 'KH2110', 'Manville Manville Dental'), // merged spelling: the code's only doctor
+      row('2', 'KH2102', 'DR. ROBERT ADLER'), // a name match wins
+      row('3', 'KH2102', 'Dr. New Associate'), // two doctors hold the code: a new doctor
+      row('4', 'A9999', 'Dr. Brand New'), // a code nobody holds: a new doctor
+    ] }, { rollback: true })
+  } finally { db.connect = connect }
+  assert.deepEqual(casesFiled, [['1', 'Manville Dental'], ['2', 'DR. ROBERT ADLER'], ['3', 'Dr. New Associate'], ['4', 'Dr. Brand New']])
+  assert.deepEqual(clientsCreated, ['Dr. New Associate', 'Dr. Brand New'])
+})

@@ -255,6 +255,10 @@ async function applyEvidentPlan(plan, { rollback = false } = {}) {
       }
       const match = clients.find(sameName)
       if (match) return match.doctor_name
+      // No doctor of Evident's spelling, but exactly one holds its customer code
+      // (e.g. a merged duplicate, 2026-12-12): that is the doctor, not a new one.
+      const holders = r.code ? clients.filter((c) => c.evident_customer_code === r.code && !isPlaceholderCustomer(c.doctor_name)) : []
+      if (holders.length === 1) return holders[0].doctor_name
       await client.query(
         `INSERT INTO clients (doctor_name, brand, total_revenue, case_count, assigned_to, evident_customer_code, created_at, updated_at)
          VALUES ($1,$2,0,0,$3,$4,NOW(),NOW())`,
