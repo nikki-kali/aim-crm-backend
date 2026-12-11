@@ -7,6 +7,25 @@ const { sendEmail } = require('../services/email')
 const { APPROVER_EMAIL } = require('../services/reportApproval')
 const { notifyCaseSubscribers, enabled: statusEmailsEnabled } = require('../services/caseStatusEmails')
 const { notifyNewCasesForRequests } = require('../services/caseTrackingRequests')
+const caseStatusReport = require('../services/caseStatusReport')
+
+const CASE_STATUS_REPORT_JOB = 'case-status-report'
+
+// The Daily Case Status Report to media@ (services/caseStatusReport.js), once a
+// day, after a real sync that applied every pending day. Never throws.
+async function sendDailyCaseStatusReport(day, source, { claim, release, send }) {
+  if (!caseStatusReport.enabled()) return 'disabled'
+  if (!(await claim(CASE_STATUS_REPORT_JOB, day, source))) return 'already-ran'
+  try {
+    const r = await send(day)
+    console.log(`[evident-crm-sync] case status report sent: ${r.subject} ${JSON.stringify(r.summary)}`)
+    return 'sent'
+  } catch (err) {
+    console.error('[evident-crm-sync] case status report failed:', err)
+    await release(CASE_STATUS_REPORT_JOB, day)
+    return 'failed'
+  }
+}
 
 // The Evident -> CRM case sync (services/evidentCaseSync.js) for the days that
 // have ended. Evident's "- AIM CRM" reports for business day D arrive on D
@@ -152,6 +171,12 @@ async function runEvidentCrmSyncJob({ source = 'cron', force = false, deps = {} 
       console.error('[evident-crm-sync] case status emails failed:', err)
     }
   }
+  if (apply) {
+    await sendDailyCaseStatusReport(day, source, {
+      claim, release,
+      send: deps.caseStatusReport || ((d) => caseStatusReport.sendCaseStatusReport(d)),
+    })
+  }
   return apply ? 'ran' : 'dry-run'
 }
 
@@ -166,4 +191,4 @@ function startEvidentCrmSyncScheduler() {
   console.log('[evident-crm-sync] job registered')
 }
 
-module.exports = { startEvidentCrmSyncScheduler, pendingDates, appliedDates, buildSyncEmail, runEvidentCrmSyncJob, SYNC_DAY_JOB }
+module.exports = { startEvidentCrmSyncScheduler, pendingDates, appliedDates, buildSyncEmail, runEvidentCrmSyncJob, sendDailyCaseStatusReport, SYNC_DAY_JOB, CASE_STATUS_REPORT_JOB }

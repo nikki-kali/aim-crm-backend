@@ -549,6 +549,21 @@ router.post('/evident-report/preview', auth, requireAdmin, async (req, res, next
   } catch (err) { next(err) }
 })
 
+// POST /api/reports/case-status-report/preview — admin-only, body { to }: the
+// Daily Case Status Report (services/caseStatusReport.js) as of today, marked
+// PREVIEW, to media@ or the approver only. The daily send follows the morning
+// Evident sync (jobs/evidentCrmSync.js).
+router.post('/case-status-report/preview', auth, requireAdmin, async (req, res, next) => {
+  try {
+    const to = String((req.body && req.body.to) || '').trim().toLowerCase()
+    if (!DASHBOARD_PREVIEW_TO.includes(to)) return res.status(400).json({ error: `to must be one of ${DASHBOARD_PREVIEW_TO.join(', ')}` })
+    const { sendCaseStatusReport } = require('../services/caseStatusReport')
+    const { todayEt } = require('../services/cronRuns')
+    const result = await sendCaseStatusReport(todayEt(), { to: [to], test: true })
+    res.json({ success: true, message: `Preview sent to ${to}.`, subject: result.subject, summary: result.summary })
+  } catch (err) { next(err) }
+})
+
 // POST /api/reports/evident-report/send-for-approval — admin-only. Emails
 // APPROVER_EMAIL a preview with an "Approve & Send" button instead of
 // sending to real leadership directly — see services/reportApproval.js.

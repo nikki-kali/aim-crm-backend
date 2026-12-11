@@ -170,6 +170,7 @@ test('the sync job emails doctors only after a real, successful sync with emails
         notifyNew: async () => { notified += 10; return {} },
         notify: async () => { notified++; return {} },
         statusEmailsEnabled: () => emailsOn,
+        caseStatusReport: async () => ({ subject: 'x', summary: {} }),
       },
     })
     return notified

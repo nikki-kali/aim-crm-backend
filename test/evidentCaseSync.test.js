@@ -185,6 +185,7 @@ const fakeDeps = (over = {}) => {
       appliedDates: async () => new Set(['2026-11-26']),
       send: async (m) => sent.push(m),
       sync: async (date, opts) => { calls.push([date, opts.apply]); return { date, reportsFound: { booked: 3 }, newCases: 1, statusChanges: { 'Arrived -> Sent': 2 }, closures: [], skipped: [], invoiceRows: 4, invoiceTotal: 100, notes: [], problems: [] } },
+      caseStatusReport: async (day) => { sent.push({ caseStatusReportFor: day }); return { subject: 'report', summary: {} } },
       ...over,
     },
   }
