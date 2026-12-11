@@ -11,6 +11,16 @@
 // CRM's Evident history starts 26 June 2026.
 const db = require('../config/db')
 const { sendEmail } = require('./email')
+const { SCANNER_DOCTORS } = require('./evidentReport/scannerDoctors')
+
+// Offices with several Evident accounts (Harbor Dental: Dr. Tran KH2291, Dr.
+// Husney KH2217 and the main account KH2290), from the same list the
+// leadership dashboard uses, so both reports show such an office as one row
+// with the same figures (Ben, 2026-12-11: Harbor Dental differed). One entry
+// per member code: [code, office key, office name].
+const MULTI_ACCOUNT_OFFICES = SCANNER_DOCTORS
+  .filter((d) => Array.isArray(d.codes) && d.codes.length > 1)
+  .flatMap((d) => d.codes.map((code) => [code, d.code, d.name]))
 
 const YOEL_EMAIL = 'yoel@khdentallab.com'
 const HISTORY_START = '2026-06-26'
@@ -38,19 +48,39 @@ const daysBetween = (fromIso, toIso) => Math.round((Date.parse(`${toIso}T00:00:0
 // "Dr. Haddad"). A case belongs to the account by customer code; a case with
 // no code (older CRM cases) by the client's name. A coded case is never
 // matched by name, so another account's case with the same name (a "HARBOR
-// DENTAL" case under KH2217) is not counted.
+// DENTAL" case under KH2217) is not counted. An office with several Evident
+// accounts (MULTI_ACCOUNT_OFFICES) is one row covering all of its accounts,
+// including any not filed under Yoel, as on the leadership dashboard.
 async function fetchYoelDoctorActivity(asOf, query = (sql, params) => db.query(sql, params)) {
   const { rows } = await query(
-    `WITH accts AS (
-       SELECT COALESCE(cl.evident_customer_code, cl.id::text) AS acct,
-              MIN(cl.evident_customer_code) AS code,
-              string_agg(DISTINCT cl.doctor_name, ' / ' ORDER BY cl.doctor_name) AS name,
-              array_agg(cl.doctor_name) AS names
+    `WITH office AS (
+       SELECT o.code, o.office, o.office_name, o.ord
+       FROM unnest($3::text[], $4::text[], $5::text[]) WITH ORDINALITY AS o(code, office, office_name, ord)
+     ),
+     mine AS (
+       SELECT cl.doctor_name, cl.evident_customer_code AS code,
+              COALESCE(o.office, cl.evident_customer_code, cl.id::text) AS acct,
+              o.office_name
        FROM clients cl
        JOIN users u ON u.id = cl.assigned_to AND u.email = $1
-       GROUP BY 1
+       LEFT JOIN office o ON o.code = cl.evident_customer_code
+     ),
+     accts0 AS (
+       SELECT acct, MIN(office_name) AS office_name,
+              array_agg(DISTINCT code) FILTER (WHERE code IS NOT NULL) AS own_codes,
+              string_agg(DISTINCT doctor_name, ' / ' ORDER BY doctor_name) AS name,
+              array_agg(doctor_name) AS names
+       FROM mine
+       GROUP BY acct
+     ),
+     accts AS (
+       SELECT a0.acct, COALESCE(a0.office_name, a0.name) AS name, a0.names,
+              CASE WHEN a0.office_name IS NOT NULL
+                   THEN ARRAY(SELECT o.code FROM office o WHERE o.office = a0.acct ORDER BY o.ord)
+                   ELSE COALESCE(a0.own_codes, '{}'::text[]) END AS codes
+       FROM accts0 a0
      )
-     SELECT a.name, a.code,
+     SELECT a.name, NULLIF(array_to_string(a.codes, ' / '), '') AS code,
             MAX(d.day)::text AS last_case,
             COUNT(d.day) FILTER (WHERE d.day >= date_trunc('month', $2::date)::date) AS cases_mtd,
             COALESCE(SUM(d.value) FILTER (WHERE d.day >= date_trunc('month', $2::date)::date), 0) AS value_mtd
@@ -58,14 +88,15 @@ async function fetchYoelDoctorActivity(asOf, query = (sql, params) => db.query(s
      LEFT JOIN LATERAL (
        SELECT COALESCE(c.booked_on, c.created_at::date) AS day, c.value
        FROM cases c
-       WHERE (CASE WHEN a.code IS NOT NULL
-                   THEN c.evident_customer_code = a.code OR (c.evident_customer_code IS NULL AND c.client_name = ANY(a.names))
+       WHERE (CASE WHEN cardinality(a.codes) > 0
+                   THEN c.evident_customer_code = ANY(a.codes) OR (c.evident_customer_code IS NULL AND c.client_name = ANY(a.names))
                    ELSE c.client_name = ANY(a.names) END)
          AND COALESCE(c.booked_on, c.created_at::date) <= $2::date
      ) d ON true
-     GROUP BY a.acct, a.name, a.code
+     GROUP BY a.acct, a.name, a.codes
      ORDER BY a.name`,
-    [YOEL_EMAIL, asOf]
+    [YOEL_EMAIL, asOf,
+      MULTI_ACCOUNT_OFFICES.map((o) => o[0]), MULTI_ACCOUNT_OFFICES.map((o) => o[1]), MULTI_ACCOUNT_OFFICES.map((o) => o[2])]
   )
   return rows.map((r) => ({
     name: String(r.name || '').replace(/\s+/g, ' ').trim(),
@@ -131,7 +162,7 @@ function buildYoelFollowupEmail(doctors, asOf) {
   ${section('No case yet', `No case since ${shortDate(HISTORY_START)}, 2026, when the CRM's Evident history starts`, BRAND.red,
     [['Doctor', '100%']],
     never.map((d) => `<tr>${td(doctorCell(d), '100%')}</tr>`))}
-  <p style="margin:26px 0 0;font-size:11px;line-height:1.5;color:${BRAND.slate}">Yoel's doctors are the ones with Yoel as the sales rep in the CRM, which follows Evident's Salesperson. Cases come from Evident through the CRM's daily sync and count by booking date.</p>`
+  <p style="margin:26px 0 0;font-size:11px;line-height:1.5;color:${BRAND.slate}">Yoel's doctors are the ones with Yoel as the sales rep in the CRM, which follows Evident's Salesperson. Cases come from Evident through the CRM's daily sync and count by booking date. An office with several Evident accounts (Harbor Dental) is one row with all its accounts, as on the leadership dashboard.</p>`
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:0;background:#f4f8f8;font-family:-apple-system,'Segoe UI',Arial,sans-serif">
 <div style="max-width:600px;margin:24px auto;background:#ffffff;border:1px solid ${BRAND.line};border-radius:16px;padding:26px 24px;border-top:4px solid ${BRAND.teal}">${body}</div>

@@ -113,3 +113,17 @@ test('the last case date comes back as the plain date from SQL, never shifted a 
   assert.match(sql, /date_trunc\('month', \$2::date\)/)
   assert.deepEqual(rows, [{ name: 'DR. PATEL', code: 'KH2193', lastCase: '2026-12-03', casesMtd: 14, valueMtd: 1360 }])
 })
+
+test('Harbor Dental is one row covering its three Evident accounts, as on the leadership dashboard', async () => {
+  const { fetchYoelDoctorActivity } = require('../../src/services/yoelDoctorFollowup')
+  let sql = ''
+  let params = []
+  await fetchYoelDoctorActivity('2026-12-10', async (q, p) => { sql = q; params = p; return { rows: [] } })
+  // Member codes, office key and office name, in the dashboard's order.
+  assert.deepEqual(params[2], ['KH2291', 'KH2217', 'KH2290'])
+  assert.deepEqual(params[3], ['KH2291', 'KH2291', 'KH2291'])
+  assert.equal(params[4][0], 'Harbor Dental (Dr. Tran, Dr. Husney, main account)')
+  // Cases match any of the office's codes, not only the ones filed under Yoel.
+  assert.match(sql, /c\.evident_customer_code = ANY\(a\.codes\)/)
+  assert.match(sql, /ARRAY\(SELECT o\.code FROM office o WHERE o\.office = a0\.acct ORDER BY o\.ord\)/)
+})
