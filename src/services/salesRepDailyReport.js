@@ -744,6 +744,34 @@ async function computeDailyStatsBySalesperson(repKey, dateStr) {
   }
 }
 
+// A rep's month so far: exactly the bars the daily email shows (and the
+// sales rep app's Home). Sales = billed from Evident's per-rep MTD email
+// (Elizabeth 2026-10-02: "sales should always use billed"); null when that
+// email isn't available, never 0. Doctors-only reps (DOCTORS_ONLY_REPS) have
+// no sales goal; their new doctors come from their Evident new-doctors email.
+// `deps` exists for tests.
+async function computeRepMonthProgress(repEmail, dateStr, deps = {}) {
+  const d = {
+    computeMonthlySalesGoal, evidentMtdForRep, computeMonthlyDoctorsGoal, doctorsOnlyNewDoctors, ...deps,
+  }
+  const doctorsOnly = DOCTORS_ONLY_REPS[repEmail]
+  if (doctorsOnly) {
+    const counts = doctorsOnlyCounts(await d.doctorsOnlyNewDoctors(dateStr, doctorsOnly.newDoctorsKey), dateStr)
+    const doctorsGoal = counts.month === null ? null : {
+      target: doctorsOnly.monthTarget,
+      current_value: counts.month,
+      progress_pct: Math.min(Math.round((counts.month / doctorsOnly.monthTarget) * 100), 100),
+    }
+    return { salesGoal: null, doctorsGoal }
+  }
+  const salesGoal = applySalesFromEvidentMtd(
+    await d.computeMonthlySalesGoal(repEmail, dateStr),
+    await d.evidentMtdForRep(repEmail, dateStr, 'billed')
+  )
+  const doctorsGoal = await d.computeMonthlyDoctorsGoal(repEmail, dateStr)
+  return { salesGoal, doctorsGoal }
+}
+
 // The doctors-only version (DOCTORS_ONLY_REPS): no sales bar, the new
 // doctors bar against the month's target, today's booked/billed under his
 // name in Evident, and new doctors today against the weekly target. His new
@@ -752,12 +780,9 @@ async function computeDailyStatsBySalesperson(repKey, dateStr) {
 // Yoel's the same way, from his own Evident new-doctors email.
 async function buildDoctorsOnlyReportHtml(repName, repEmail, dateStr, status, { test = false, dateLabel } = {}) {
   const rep = DOCTORS_ONLY_REPS[repEmail]
-  const counts = doctorsOnlyCounts(await doctorsOnlyNewDoctors(dateStr, rep.newDoctorsKey), dateStr)
-  const doctorsGoal = counts.month === null ? null : {
-    target: rep.monthTarget,
-    current_value: counts.month,
-    progress_pct: Math.min(Math.round((counts.month / rep.monthTarget) * 100), 100),
-  }
+  const found = await doctorsOnlyNewDoctors(dateStr, rep.newDoctorsKey)
+  const counts = doctorsOnlyCounts(found, dateStr)
+  const { doctorsGoal } = await computeRepMonthProgress(repEmail, dateStr, { doctorsOnlyNewDoctors: async () => found })
   const day = await computeDailyStatsBySalesperson(rep.key, dateStr)
   const dailyStats = {
     ...day,
@@ -781,11 +806,7 @@ async function buildDailyReportHtml(repName, repEmail, dateStr, status, { test =
     weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
   })
   if (DOCTORS_ONLY_REPS[repEmail]) return buildDoctorsOnlyReportHtml(repName, repEmail, dateStr, status, { test, dateLabel })
-  const salesGoal = applySalesFromEvidentMtd(
-    await computeMonthlySalesGoal(repEmail, dateStr),
-    await evidentMtdForRep(repEmail, dateStr, 'billed')
-  )
-  const doctorsGoal = await computeMonthlyDoctorsGoal(repEmail, dateStr)
+  const { salesGoal, doctorsGoal } = await computeRepMonthProgress(repEmail, dateStr)
   const daysLeft = businessDaysLeftInMonth(dateStr)
 
   // Today's real cards (user request, 2026-09-30): booked/billed cases +
@@ -923,6 +944,7 @@ async function sendAllSalesRepDailyReports() {
 }
 
 module.exports = {
+  computeRepMonthProgress,
   repAutoSendLabel,
   monthWindow,
   MONTHLY_SALES_TARGET,

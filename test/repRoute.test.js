@@ -36,6 +36,10 @@ function insertCols(sql) {
 async function fakeQuery(sql, params = [], who = 'pool') {
   state.txLog.push({ who, sql: sql.trim().split(/\s+/).slice(0, 3).join(' ') })
   if (/^\s*(BEGIN|COMMIT|ROLLBACK)/i.test(sql)) return { rows: [] }
+  if (state.extra.handler) {
+    const r = await state.extra.handler(sql, params)
+    if (r) return r
+  }
   if (/^\s*INSERT INTO leads/i.test(sql)) {
     const lead = { id: `lead-${state.leads.length + 1}`, evident_customer_code: null, won_marked_at: null, won_confirmed_at: null, converted_to_client_id: null, is_archived: false }
     insertCols(sql).forEach((c, i) => { lead[c] = params[i] })
@@ -66,13 +70,9 @@ async function fakeQuery(sql, params = [], who = 'pool') {
   if (/FROM leads/i.test(sql) && /assigned_to = \$1/i.test(sql)) {
     return { rows: state.leads.filter((l) => l.assigned_to === params[0]).map((l) => ({ ...l })) }
   }
-  if (/SELECT name FROM users/i.test(sql)) {
-    const u = [REP, OTHER_REP, ADMIN].find((x) => x.id === params[0])
-    return { rows: u ? [{ name: u.name }] : [] }
-  }
-  if (state.extra.handler) {
-    const r = await state.extra.handler(sql, params)
-    if (r) return r
+  if (/FROM users WHERE id = \$1/i.test(sql)) {
+    const u = [REP, OTHER_REP].find((x) => x.id === params[0])
+    return { rows: u ? [{ id: u.id, name: u.name, email: u.email }] : [] }
   }
   return { rows: [] }
 }
@@ -92,6 +92,14 @@ stub('../src/services/accountNumbers.js', {
     return state.assignResult
   },
   nextNumberInSeries: () => 'A3101',
+})
+const progressCalls = []
+stub('../src/services/salesRepDailyReport.js', {
+  computeRepMonthProgress: async (email, date) => {
+    progressCalls.push([email, date])
+    return { salesGoal: { target: 30000, current_value: 12000, progress_pct: 40 }, doctorsGoal: { target: 12, current_value: 3, progress_pct: 25 } }
+  },
+  evidentMtdForRep: async () => state.extra.mtd === undefined ? null : state.extra.mtd,
 })
 stub('../src/services/leadConversion.js', { convertLeadToClient: async (id) => { state.convertCalls.push(id); return { client: { id: 'c-x' } } } })
 
@@ -234,3 +242,31 @@ test('PUT status on a lead whose first case already booked is refused', async ()
   })
 })
 
+
+test('GET /home: progress for the rep, needs-you list from the rep\'s own rows', async () => {
+  reset()
+  const seen = []
+  state.extra.handler = async (sql, params) => {
+    seen.push({ sql, params })
+    if (/won_marked_at < NOW\(\) - interval '7 days'/.test(sql)) return { rows: [{ id: 'l2', doctor_name: 'Dr. Kim', days: 8 }] }
+    if (/interval '5 days'/.test(sql) && /COUNT\(\*\)/.test(sql)) return { rows: [{ total: 14 }] }
+    if (/interval '5 days'/.test(sql)) return { rows: [{ id: 'l1', doctor_name: 'Dr. Patel', days: 5 }] }
+    if (/case_status_events/.test(sql)) return { rows: [{ client_id: 'c1', doctor_name: 'Dr. Lee', count: 2 }] }
+    return null
+  }
+  await withServer(async (call) => {
+    const r = await call('GET', '/home', REP)
+    assert.equal(r.status, 200)
+    assert.match(r.body.today, /^\d{4}-\d{2}-\d{2}$/)
+    assert.deepEqual(progressCalls.at(-1), ['williama@aimdentallab.com', r.body.today])
+    assert.equal(r.body.billedThisMonth, 12000)
+    assert.equal(r.body.newDoctorsThisMonth, 3)
+    assert.equal(r.body.followUpsTotal, 14)
+    assert.deepEqual(r.body.needsYou.map((i) => i.text), [
+      'Dr. Patel: follow up (5 days since last contact)',
+      'Dr. Kim: marked Won 8 days ago, no case yet',
+      'Dr. Lee: 2 cases shipped',
+    ])
+    assert.ok(seen.every((q) => q.params[0] === 'rep-1'), 'every home query is scoped to the rep')
+  })
+})

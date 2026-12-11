@@ -7,6 +7,9 @@ const auth = require('../middleware/auth')
 const repScope = require('../middleware/repScope')
 const { scoreFromLead } = require('../services/scoring')
 const { assignAccountNumber } = require('../services/accountNumbers')
+const { computeRepMonthProgress } = require('../services/salesRepDailyReport')
+const { buildNeedsYou } = require('../services/repHome')
+const { todayEt } = require('../services/cronRuns')
 const {
   REP_LEAD_STATUSES,
   leadDisplayStatus,
@@ -27,10 +30,17 @@ function withDisplay(lead) {
   return { ...lead, display_status: leadDisplayStatus(lead) }
 }
 
+// The rep whose data this request is about: the signed-in rep, or the one
+// an admin named.
+async function repUserFor(req) {
+  if (req.user.id === req.repId) return { id: req.user.id, name: req.user.name, email: req.user.email }
+  const { rows } = await db.query("SELECT id, name, email FROM users WHERE id = $1 AND role = 'sales_rep'", [req.repId])
+  return rows[0] || null
+}
+
 async function repNameFor(req) {
-  if (req.user.id === req.repId) return req.user.name
-  const { rows } = await db.query('SELECT name FROM users WHERE id = $1', [req.repId])
-  return rows[0] ? rows[0].name : 'Unknown rep'
+  const rep = await repUserFor(req)
+  return rep ? rep.name : 'Unknown rep'
 }
 
 const clean = (v) => (typeof v === 'string' ? v.trim() : '')
@@ -166,6 +176,60 @@ router.put('/leads/:id/status', async (req, res, next) => {
     if (result.locked) return res.status(409).json({ error: 'This doctor already has a case booked, so the status stays Won.' })
     if (result.numbered) await notifyNumberAssigned(result.row, await repNameFor(req))
     res.json(withDisplay(result.row))
+  } catch (err) { next(err) }
+})
+
+// ── Home ────────────────────────────────────────────────────────────────────
+
+const FOLLOW_UPS_SHOWN = 10
+
+// GET /api/rep/home — the month's progress (the same bars as the daily rep
+// email) and what needs the rep today.
+router.get('/home', async (req, res, next) => {
+  try {
+    const rep = await repUserFor(req)
+    if (!rep) return res.status(404).json({ error: 'Sales rep not found' })
+    const today = todayEt()
+    const staleWhere = `assigned_to = $1 AND COALESCE(is_archived, false) = false
+      AND status NOT IN ('Won', 'Lost') AND COALESCE(last_contacted_at, created_at) < NOW() - interval '5 days'`
+    const [progress, stale, staleCount, waiting, shipped] = await Promise.all([
+      computeRepMonthProgress(rep.email, today),
+      // The ones that most recently went quiet first: the warmest to pick up.
+      db.query(
+        `SELECT id, doctor_name, EXTRACT(DAY FROM NOW() - COALESCE(last_contacted_at, created_at))::int AS days
+           FROM leads WHERE ${staleWhere}
+          ORDER BY COALESCE(last_contacted_at, created_at) DESC LIMIT ${FOLLOW_UPS_SHOWN}`,
+        [rep.id],
+      ),
+      db.query(`SELECT COUNT(*)::int AS total FROM leads WHERE ${staleWhere}`, [rep.id]),
+      db.query(
+        `SELECT id, doctor_name, EXTRACT(DAY FROM NOW() - won_marked_at)::int AS days
+           FROM leads
+          WHERE assigned_to = $1 AND status = 'Won' AND won_confirmed_at IS NULL
+            AND won_marked_at < NOW() - interval '7 days'
+          ORDER BY won_marked_at`,
+        [rep.id],
+      ),
+      db.query(
+        `SELECT cl.id AS client_id, cl.doctor_name, COUNT(DISTINCT e.case_id)::int AS count
+           FROM case_status_events e
+           JOIN cases c ON c.id = e.case_id
+           JOIN clients cl ON cl.doctor_name = c.client_name
+          WHERE cl.assigned_to = $1 AND e.to_status = 'Sent'
+            AND e.status_date = (SELECT MAX(status_date) FROM case_status_events)
+          GROUP BY cl.id, cl.doctor_name
+          ORDER BY cl.doctor_name`,
+        [rep.id],
+      ),
+    ])
+    res.json({
+      today,
+      progress,
+      billedThisMonth: progress.salesGoal ? progress.salesGoal.current_value : null,
+      newDoctorsThisMonth: progress.doctorsGoal ? progress.doctorsGoal.current_value : null,
+      followUpsTotal: staleCount.rows[0] ? staleCount.rows[0].total : 0,
+      needsYou: buildNeedsYou({ staleLeads: stale.rows, waitingWon: waiting.rows, shipped: shipped.rows }),
+    })
   } catch (err) { next(err) }
 })
 
