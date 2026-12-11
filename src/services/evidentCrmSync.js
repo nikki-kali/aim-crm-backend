@@ -15,8 +15,11 @@ function normalizeDoctorName(name) {
 // need to anticipate a third. Any Salesperson value this doesn't
 // recognize (blank, a typo, someone new) resolves to unassigned via
 // resolveRepId's own fallback below, never an error.
+// James Delaney was switched off (user, 2026-12-12): sign-in blocked, his
+// leads and doctors left unassigned. Evident still names him as the
+// salesperson on his doctors, so he's left out here; otherwise the daily
+// sync would hand those doctors straight back to him.
 const SALESPERSON_TO_REP_EMAIL = {
-  james: 'james@aimdentallab.com',
   william: 'williama@aimdentallab.com',
   // Yoel Klein (user, 2026-12-08): his doctors are the ones Evident lists
   // with him as the salesperson.
