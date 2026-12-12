@@ -870,7 +870,7 @@ router.get('/rep-progress', auth, async (req, res, next) => {
 router.get('/team-comparison', auth, requireAdmin, async (req, res, next) => {
   try {
     const { rows: reps } = await db.query(
-      "SELECT id, name, email, role FROM users WHERE role IN ('staff','sales_rep') ORDER BY name"
+      "SELECT id, name, email, role FROM users WHERE role IN ('staff','sales_rep') AND active ORDER BY name"
     )
     const now = new Date()
 

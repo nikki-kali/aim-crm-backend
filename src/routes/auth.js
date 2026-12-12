@@ -15,7 +15,7 @@ router.post('/login', async (req, res, next) => {
     }
 
     const { rows } = await db.query(
-      'SELECT id, email, name, role, password_hash FROM users WHERE email = $1',
+      'SELECT id, email, name, role, password_hash, active FROM users WHERE email = $1',
       [email.toLowerCase().trim()]
     )
     const user = rows[0]
@@ -23,6 +23,8 @@ router.post('/login', async (req, res, next) => {
 
     const valid = await bcrypt.compare(password, user.password_hash)
     if (!valid) return res.status(401).json({ error: 'Invalid email or password' })
+    // Checked after the password, so it says nothing to someone guessing.
+    if (user.active === false) return res.status(401).json({ error: 'This account is switched off' })
 
     const payload = { id: user.id, email: user.email, name: user.name, role: user.role }
     const token = jwt.sign(payload, process.env.JWT_SECRET, {

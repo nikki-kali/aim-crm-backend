@@ -34,7 +34,7 @@ const SALESPERSON_TO_REP_EMAIL = {
 async function resolveRepId(salesperson, q = db) {
   const email = SALESPERSON_TO_REP_EMAIL[repKeyFromSalesperson(salesperson)]
   if (!email) return null
-  const { rows } = await q.query(`SELECT id FROM users WHERE email=$1`, [email])
+  const { rows } = await q.query(`SELECT id FROM users WHERE email=$1 AND active`, [email])
   return rows[0] ? rows[0].id : null
 }
 
