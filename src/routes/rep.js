@@ -7,7 +7,7 @@ const auth = require('../middleware/auth')
 const repScope = require('../middleware/repScope')
 const { scoreFromLead } = require('../services/scoring')
 const { assignAccountNumber } = require('../services/accountNumbers')
-const { computeRepMonthProgress, evidentMtdForRep } = require('../services/salesRepDailyReport')
+const { computeRepMonthProgress, evidentMtdForRep, DOCTORS_ONLY_REPS } = require('../services/salesRepDailyReport')
 const { CRM_NOTE, resolveRange, summarizeByDoctor, round2 } = require('../services/repSales')
 const { sendEmail } = require('../services/email')
 const { toCsv, REPORT_COLUMNS } = require('../services/repReports')
@@ -230,6 +230,8 @@ router.get('/home', async (req, res, next) => {
     res.json({
       today,
       progress,
+      // Doctors-only reps (Frederick, Yoel) have no sales goal: no sales card.
+      salesTracked: !DOCTORS_ONLY_REPS[rep.email],
       billedThisMonth: progress.salesGoal ? progress.salesGoal.current_value : null,
       newDoctorsThisMonth: progress.doctorsGoal ? progress.doctorsGoal.current_value : null,
       followUpsTotal: staleCount.rows[0] ? staleCount.rows[0].total : 0,

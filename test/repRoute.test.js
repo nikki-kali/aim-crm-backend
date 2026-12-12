@@ -100,6 +100,7 @@ stub('../src/services/salesRepDailyReport.js', {
     return { salesGoal: { target: 30000, current_value: 12000, progress_pct: 40 }, doctorsGoal: { target: 12, current_value: 3, progress_pct: 25 } }
   },
   evidentMtdForRep: async () => state.extra.mtd === undefined ? null : state.extra.mtd,
+  DOCTORS_ONLY_REPS: { 'frederick@aimdentallab.com': {}, 'yoel@khdentallab.com': {} },
 })
 stub('../src/services/leadConversion.js', { convertLeadToClient: async (id) => { state.convertCalls.push(id); return { client: { id: 'c-x' } } } })
 
@@ -262,6 +263,7 @@ test('GET /home: progress for the rep, needs-you list from the rep\'s own rows',
     assert.equal(r.body.billedThisMonth, 12000)
     assert.equal(r.body.newDoctorsThisMonth, 3)
     assert.equal(r.body.followUpsTotal, 14)
+    assert.equal(r.body.salesTracked, true)
     assert.deepEqual(r.body.needsYou.map((i) => i.text), [
       'Dr. Patel: follow up (5 days since last contact)',
       'Dr. Kim: marked Won 8 days ago, no case yet',
