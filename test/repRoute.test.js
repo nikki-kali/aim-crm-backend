@@ -379,3 +379,35 @@ test('POST /invoice-requests: emails only the office, logs it on the doctor; ano
     assert.ok(state.activities.some((a) => a.entity_type === 'client' && a.entity_id === 'c1' && a.type === 'invoice_request'))
   })
 })
+
+// ── Reports ─────────────────────────────────────────────────────────────────
+test('GET /reports: unknown kind 404; leads CSV downloads with a dated filename', async () => {
+  reset()
+  state.leads.push(
+    { id: 'l1', doctor_name: 'Smith, John', clinic_name: 'Smile', brand: 'Aim Dental', assigned_to: 'rep-1', status: 'Won', won_confirmed_at: null, evident_customer_code: 'A3101', created_at: '2026-12-02' },
+    { id: 'l2', doctor_name: 'Dr. B', assigned_to: 'rep-2', status: 'Lead', created_at: '2026-12-02' },
+  )
+  await withServer(async (call) => {
+    assert.equal((await call('GET', '/reports/invoices', REP)).status, 404)
+    const r = await call('GET', '/reports/leads?format=csv&from=2026-12-01&to=2026-12-10', REP)
+    assert.equal(r.status, 200)
+    assert.match(r.headers.get('content-type'), /text\/csv/)
+    assert.equal(r.headers.get('content-disposition'), 'attachment; filename="leads-2026-12-01-to-2026-12-10.csv"')
+    const lines = r.body.split('\r\n')
+    assert.match(lines[0], /^Doctor,Practice,Brand,Status,Account number/)
+    assert.match(lines[1], /^"Smith, John",Smile,Aim Dental,Won – waiting for first case,A3101/)
+    assert.ok(!r.body.includes('Dr. B'))
+    const j = await call('GET', '/reports/leads?from=2026-12-01&to=2026-12-10', REP)
+    assert.equal(j.body.kind, 'leads')
+    assert.equal(j.body.rows.length, 1)
+    assert.ok(Array.isArray(j.body.columns))
+  })
+})
+
+test('GET /reports/cases for another rep\'s doctor is 404', async () => {
+  reset()
+  state.extra.handler = salesHandler(CLIENTS)
+  await withServer(async (call) => {
+    assert.equal((await call('GET', '/reports/cases?doctor_id=c2', REP)).status, 404)
+  })
+})

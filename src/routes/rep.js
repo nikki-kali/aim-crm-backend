@@ -10,9 +10,10 @@ const { assignAccountNumber } = require('../services/accountNumbers')
 const { computeRepMonthProgress, evidentMtdForRep } = require('../services/salesRepDailyReport')
 const { CRM_NOTE, resolveRange, summarizeByDoctor, round2 } = require('../services/repSales')
 const { sendEmail } = require('../services/email')
+const { toCsv, REPORT_COLUMNS } = require('../services/repReports')
 const { buildNeedsYou } = require('../services/repHome')
 const { todayEt } = require('../services/cronRuns')
-const { publicStep } = require('../services/caseTracking')
+const { publicStep, EVIDENT_STAGES } = require('../services/caseTracking')
 const {
   REP_LEAD_STATUSES,
   leadDisplayStatus,
@@ -407,6 +408,80 @@ router.post('/invoice-requests', async (req, res, next) => {
       ['client', doctor.id, 'invoice_request', `Invoice copies requested for ${range.from} to ${range.to}${note ? `: ${note}` : ''}`, req.user.id],
     )
     res.status(201).json({ ok: true })
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message })
+    next(err)
+  }
+})
+
+// ── Reports ─────────────────────────────────────────────────────────────────
+
+const NY_DATE = (col) => `(${col} AT TIME ZONE 'America/New_York')::date`
+
+const REPORT_ROWS = {
+  // Leads added in the range (New York dates), optionally by status and brand.
+  async leads(req, range) {
+    const params = [req.repId, range.from, range.to]
+    let where = `assigned_to = $1 AND COALESCE(is_archived, false) = false AND ${NY_DATE('created_at')} BETWEEN $2 AND $3`
+    if (REP_LEAD_STATUSES.includes(req.query.status)) { params.push(req.query.status); where += ` AND status = $${params.length}` }
+    if (BRANDS.includes(req.query.brand)) { params.push(req.query.brand); where += ` AND brand = $${params.length}` }
+    const { rows } = await db.query(
+      `SELECT ${LEAD_COLUMNS}, ${NY_DATE('last_contacted_at')}::text AS last_contacted_on, ${NY_DATE('created_at')}::text AS added_on
+         FROM leads WHERE ${where} ORDER BY created_at DESC`,
+      params,
+    )
+    return rows.map(withDisplay)
+  },
+  // Cases booked in the range for the rep's doctors (or one of them), optionally by step.
+  async cases(req, range) {
+    const params = [req.repId, range.from, range.to]
+    let where = 'cl.assigned_to = $1 AND c.booked_on BETWEEN $2 AND $3'
+    if (req.query.doctor_id) {
+      const doctor = await repDoctor(req, req.query.doctor_id)
+      if (!doctor) return null
+      params.push(doctor.id)
+      where += ` AND cl.id = $${params.length}`
+    }
+    const { rows } = await db.query(
+      `SELECT cl.doctor_name, c.evident_case_number, c.patient, c.product, c.booked_on::text AS booked_on,
+              c.ship_date::text AS ship_date, c.value, c.billed_value, c.evident_status, c.status
+         FROM cases c JOIN clients cl ON cl.doctor_name = c.client_name
+        WHERE ${where}
+        ORDER BY c.booked_on DESC, cl.doctor_name`,
+      params,
+    )
+    const step = req.query.step
+    return rows
+      .map(({ evident_status, status, ...c }) => ({ ...c, step: publicStep(evident_status, status), on_hold: evident_status === 'Held' ? 'Yes' : '' }))
+      .filter((c) => !step || c.step === step)
+  },
+  // One row per doctor: booked and billed in the range (CRM records).
+  async sales(req, range) {
+    const crm = await crmSalesByDoctor(req.repId, range.from, range.to)
+    const names = new Set([...crm.booked.byDoctor, ...crm.billed.byDoctor].map((d) => d.doctor_name))
+    const amount = (list, name) => (list.find((d) => d.doctor_name === name) || {}).amount || 0
+    return [...names].sort().map((name) => ({
+      doctor_name: name, booked: amount(crm.booked.byDoctor, name), billed: amount(crm.billed.byDoctor, name),
+    }))
+  },
+}
+
+// GET /api/rep/reports/:kind?format=json|csv&from=&to=&... (kind: leads, cases, sales)
+router.get('/reports/:kind', async (req, res, next) => {
+  try {
+    const kind = req.params.kind
+    if (!Object.prototype.hasOwnProperty.call(REPORT_ROWS, kind)) return res.status(404).json({ error: 'No such report' })
+    if (req.query.step && !EVIDENT_STAGES.includes(req.query.step)) return res.status(400).json({ error: 'Unknown step' })
+    const range = resolveRange(req.query.from, req.query.to, todayEt())
+    const rows = await REPORT_ROWS[kind](req, range)
+    if (!rows) return res.status(404).json({ error: 'Doctor not found' })
+    const columns = REPORT_COLUMNS[kind]
+    if (req.query.format === 'csv') {
+      res.set('Content-Type', 'text/csv; charset=utf-8')
+      res.set('Content-Disposition', `attachment; filename="${kind}-${range.from}-to-${range.to}.csv"`)
+      return res.send(toCsv(columns, rows))
+    }
+    res.json({ kind, from: range.from, to: range.to, columns, rows })
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ error: err.message })
     next(err)
