@@ -270,3 +270,36 @@ test('GET /home: progress for the rep, needs-you list from the rep\'s own rows',
     assert.ok(seen.every((q) => q.params[0] === 'rep-1'), 'every home query is scoped to the rep')
   })
 })
+
+test('GET /doctors lists the rep\'s doctors; another rep\'s doctor\'s cases are 404', async () => {
+  reset()
+  const clients = [
+    { id: 'c1', doctor_name: 'Dr. Lee', assigned_to: 'rep-1' },
+    { id: 'c2', doctor_name: 'Dr. Other', assigned_to: 'rep-2' },
+  ]
+  state.extra.handler = async (sql, params) => {
+    if (/FROM clients cl/.test(sql) && /cl.assigned_to = \$1/.test(sql) && !/cl.id = \$2/.test(sql)) {
+      return { rows: clients.filter((c) => c.assigned_to === params[0]).map((c) => ({ ...c, open_cases: 1, last_booked_on: '2026-12-01' })) }
+    }
+    if (/FROM clients/.test(sql) && /id = \$2/.test(sql)) {
+      return { rows: clients.filter((c) => c.assigned_to === params[0] && c.id === params[1]) }
+    }
+    if (/FROM cases/.test(sql)) {
+      return { rows: [
+        { id: 'k1', evident_case_number: '10150', patient: 'A', product: 'Crown', booked_on: '2026-12-01', ship_date: null, value: 100, billed_value: 0, evident_status: 'Held', status: 'In Production' },
+        { id: 'k2', evident_case_number: '10151', patient: 'B', product: 'Crown', booked_on: '2026-11-20', ship_date: '2026-11-28', value: 90, billed_value: 90, evident_status: 'Sent', status: 'Completed' },
+      ] }
+    }
+    return null
+  }
+  await withServer(async (call) => {
+    const list = await call('GET', '/doctors', REP)
+    assert.equal(list.status, 200)
+    assert.deepEqual(list.body.map((d) => d.id), ['c1'])
+    assert.equal((await call('GET', '/doctors/c2/cases', REP)).status, 404)
+    const cases = await call('GET', '/doctors/c1/cases', REP)
+    assert.equal(cases.status, 200)
+    assert.deepEqual(cases.body.map((c) => [c.step, c.on_hold]), [['In Production', true], ['Shipped', false]])
+    assert.ok(!('evident_status' in cases.body[0]))
+  })
+})

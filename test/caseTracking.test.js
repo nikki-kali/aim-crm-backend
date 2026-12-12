@@ -96,3 +96,13 @@ test('an Evident case with no Evident status yet falls back to the CRM status', 
   const v = evidentTrackingView({ ...base, evident_status: null }, [], '2026-11-28')
   assert.equal(v.status, 'In Production')
 })
+
+test('publicStep: Evident status first, then the CRM status, as the tracking page shows it', () => {
+  const { publicStep } = require('../src/services/caseTracking')
+  assert.equal(publicStep('Arrived', null), 'In Production')
+  assert.equal(publicStep('Sent', null), 'Shipped')
+  assert.equal(publicStep(null, 'Ready for Dispatch'), 'Ready to Ship')
+  assert.equal(publicStep('Held', null), 'In Production')
+  assert.equal(publicStep('Input', 'Completed'), 'Case Received')
+  assert.equal(publicStep(null, null), null)
+})

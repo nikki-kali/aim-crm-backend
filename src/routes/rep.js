@@ -10,6 +10,7 @@ const { assignAccountNumber } = require('../services/accountNumbers')
 const { computeRepMonthProgress } = require('../services/salesRepDailyReport')
 const { buildNeedsYou } = require('../services/repHome')
 const { todayEt } = require('../services/cronRuns')
+const { publicStep } = require('../services/caseTracking')
 const {
   REP_LEAD_STATUSES,
   leadDisplayStatus,
@@ -230,6 +231,58 @@ router.get('/home', async (req, res, next) => {
       followUpsTotal: staleCount.rows[0] ? staleCount.rows[0].total : 0,
       needsYou: buildNeedsYou({ staleLeads: stale.rows, waitingWon: waiting.rows, shipped: shipped.rows }),
     })
+  } catch (err) { next(err) }
+})
+
+// ── Doctors and cases ───────────────────────────────────────────────────────
+// A rep's doctors are the clients assigned to them; a case belongs to the
+// doctor whose name it's filed under (cases.client_name = clients.doctor_name).
+
+// GET /api/rep/doctors
+router.get('/doctors', async (req, res, next) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT cl.id, cl.doctor_name, cl.clinic_name, cl.brand, cl.evident_customer_code, cl.phone, cl.email,
+              COUNT(c.id) FILTER (WHERE c.status IS DISTINCT FROM 'Completed'
+                AND c.evident_status IS DISTINCT FROM 'Closed' AND c.evident_status IS DISTINCT FROM 'Cancelled')::int AS open_cases,
+              MAX(c.booked_on)::text AS last_booked_on
+         FROM clients cl
+         LEFT JOIN cases c ON c.client_name = cl.doctor_name
+        WHERE cl.assigned_to = $1
+        GROUP BY cl.id
+        ORDER BY MAX(c.booked_on) DESC NULLS LAST, cl.doctor_name`,
+      [req.repId],
+    )
+    res.json(rows)
+  } catch (err) { next(err) }
+})
+
+// The rep's own doctor by id, or null (→ 404).
+async function repDoctor(req, id) {
+  const { rows } = await db.query(
+    'SELECT id, doctor_name, clinic_name, brand, evident_customer_code, phone, email, address FROM clients WHERE assigned_to = $1 AND id = $2',
+    [req.repId, id],
+  )
+  return rows[0] || null
+}
+
+// GET /api/rep/doctors/:id/cases — newest first, with Evident's four steps.
+router.get('/doctors/:id/cases', async (req, res, next) => {
+  try {
+    const doctor = await repDoctor(req, req.params.id)
+    if (!doctor) return res.status(404).json({ error: 'Doctor not found' })
+    const { rows } = await db.query(
+      `SELECT id, evident_case_number, patient, product, booked_on::text AS booked_on, ship_date::text AS ship_date,
+              value, billed_value, evident_status, status
+         FROM cases WHERE client_name = $1
+        ORDER BY booked_on DESC NULLS LAST, created_at DESC`,
+      [doctor.doctor_name],
+    )
+    res.json(rows.map(({ evident_status, status, ...c }) => ({
+      ...c,
+      step: publicStep(evident_status, status),
+      on_hold: evident_status === 'Held',
+    })))
   } catch (err) { next(err) }
 })
 

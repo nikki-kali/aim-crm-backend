@@ -30,6 +30,14 @@ const CRM_STATUS_TO_PUBLIC = {
   Completed: 'Closed',
 }
 
+// The step a case is at, as the tracking page and the sales rep app show it:
+// Evident's own status when known, else the CRM's. null when neither is.
+function publicStep(evidentStatus, crmStatus) {
+  if (evidentStatus) return STATUS_TO_PUBLIC[evidentStatus] || 'In Production'
+  if (crmStatus) return CRM_STATUS_TO_PUBLIC[crmStatus] || 'In Production'
+  return null
+}
+
 const OPEN_PUBLIC = new Set(['Case Received', 'In Production', 'Ready to Ship'])
 
 // Shown next to the planned ship date. One place to change it once Elizabeth
@@ -183,6 +191,7 @@ function linkExpired(row, view, today) {
 
 module.exports = {
   EVIDENT_STAGES,
+  publicStep,
   ESTIMATE_LABEL,
   LINK_DAYS_AFTER_CLOSE,
   evidentRefFromInput,
