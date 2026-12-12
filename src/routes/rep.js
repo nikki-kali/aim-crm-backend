@@ -7,7 +7,9 @@ const auth = require('../middleware/auth')
 const repScope = require('../middleware/repScope')
 const { scoreFromLead } = require('../services/scoring')
 const { assignAccountNumber } = require('../services/accountNumbers')
-const { computeRepMonthProgress } = require('../services/salesRepDailyReport')
+const { computeRepMonthProgress, evidentMtdForRep } = require('../services/salesRepDailyReport')
+const { CRM_NOTE, resolveRange, summarizeByDoctor, round2 } = require('../services/repSales')
+const { sendEmail } = require('../services/email')
 const { buildNeedsYou } = require('../services/repHome')
 const { todayEt } = require('../services/cronRuns')
 const { publicStep } = require('../services/caseTracking')
@@ -16,6 +18,7 @@ const {
   leadDisplayStatus,
   needsAccountNumber,
   notifyNumberAssigned,
+  OFFICE_EMAIL,
 } = require('../services/repLeads')
 
 const router = express.Router()
@@ -284,6 +287,130 @@ router.get('/doctors/:id/cases', async (req, res, next) => {
       on_hold: evident_status === 'Held',
     })))
   } catch (err) { next(err) }
+})
+
+// ── Sales, billing summary, invoice copies ──────────────────────────────────
+
+const esc = (v) => String(v == null ? '' : v)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+// Booked (cases.booked_on/value) and billed (evident_invoice_days) per doctor
+// of the rep's, for a range.
+async function crmSalesByDoctor(repId, from, to) {
+  const [booked, billed] = await Promise.all([
+    db.query(
+      `SELECT cl.doctor_name, SUM(c.value) AS amount
+         FROM cases c JOIN clients cl ON cl.doctor_name = c.client_name
+        WHERE cl.assigned_to = $1 AND c.booked_on BETWEEN $2 AND $3
+        GROUP BY cl.doctor_name`,
+      [repId, from, to],
+    ),
+    db.query(
+      `SELECT cl.doctor_name, SUM(i.amount) AS amount
+         FROM evident_invoice_days i
+         JOIN cases c ON c.evident_case_number = i.evident_case_number
+         JOIN clients cl ON cl.doctor_name = c.client_name
+        WHERE cl.assigned_to = $1 AND i.invoice_date BETWEEN $2 AND $3
+        GROUP BY cl.doctor_name`,
+      [repId, from, to],
+    ),
+  ])
+  return { booked: summarizeByDoctor(booked.rows), billed: summarizeByDoctor(billed.rows) }
+}
+
+// GET /api/rep/sales?from=&to=
+router.get('/sales', async (req, res, next) => {
+  try {
+    const range = resolveRange(req.query.from, req.query.to, todayEt())
+    const rep = await repUserFor(req)
+    if (!rep) return res.status(404).json({ error: 'Sales rep not found' })
+    const crm = await crmSalesByDoctor(rep.id, range.from, range.to)
+    const side = async (kind) => {
+      const mtd = range.isThisMonth ? await evidentMtdForRep(rep.email, range.to, kind) : null
+      return mtd === null || mtd === undefined
+        ? { ...crm[kind], source: 'crm' }
+        : { total: round2(mtd), byDoctor: crm[kind].byDoctor, source: 'evident' }
+    }
+    const booked = await side('booked')
+    const billed = await side('billed')
+    res.json({
+      from: range.from,
+      to: range.to,
+      booked,
+      billed,
+      note: booked.source === 'crm' || billed.source === 'crm' ? CRM_NOTE : null,
+    })
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message })
+    next(err)
+  }
+})
+
+// GET /api/rep/doctors/:id/billing?from=&to= — what Evident billed this
+// doctor, case by case. A summary for the rep, never sent to doctors.
+router.get('/doctors/:id/billing', async (req, res, next) => {
+  try {
+    const range = resolveRange(req.query.from, req.query.to, todayEt())
+    const doctor = await repDoctor(req, req.params.id)
+    if (!doctor) return res.status(404).json({ error: 'Doctor not found' })
+    const { rows } = await db.query(
+      `SELECT i.evident_case_number, c.patient, i.invoice_date::text AS invoice_date, i.amount
+         FROM evident_invoice_days i
+         JOIN cases c ON c.evident_case_number = i.evident_case_number
+        WHERE c.client_name = $1 AND i.invoice_date BETWEEN $2 AND $3
+        ORDER BY i.invoice_date, i.evident_case_number`,
+      [doctor.doctor_name, range.from, range.to],
+    )
+    const out = rows.map((r) => ({ ...r, amount: round2(r.amount) }))
+    res.json({
+      doctor,
+      from: range.from,
+      to: range.to,
+      rows: out,
+      total: round2(out.reduce((s, r) => s + r.amount, 0)),
+      label: 'Billing summary (not an invoice)',
+    })
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message })
+    next(err)
+  }
+})
+
+// POST /api/rep/invoice-requests — asks the office to send the doctor the
+// official invoices from Evident. Emails the office only.
+router.post('/invoice-requests', async (req, res, next) => {
+  try {
+    const b = req.body || {}
+    const range = resolveRange(b.from, b.to, todayEt())
+    const doctor = await repDoctor(req, b.client_id)
+    if (!doctor) return res.status(404).json({ error: 'Doctor not found' })
+    const repName = await repNameFor(req)
+    const note = clean(b.note)
+    const code = doctor.evident_customer_code || 'no account number'
+    const rows = [
+      ['Doctor', doctor.doctor_name], ['Practice', doctor.clinic_name], ['Account number', code],
+      ['Doctor email', doctor.email], ['Dates', `${range.from} to ${range.to}`], ['Sales rep', repName], ['Note', note],
+    ]
+    await sendEmail({
+      to: OFFICE_EMAIL,
+      subject: `Invoice copy request: ${code} ${doctor.doctor_name} (${range.from} to ${range.to})`,
+      html: `<div style="font-family:Arial,sans-serif;color:#1f2937;max-width:560px">
+  <h2 style="margin:0 0 4px;color:#207290;font-size:18px">Invoice copy request</h2>
+  <p style="margin:0 0 16px;font-size:13px;color:#64748b">Please send this doctor the official invoices from Evident for these dates.</p>
+  <table style="border-collapse:collapse;width:100%;font-size:14px">
+    ${rows.map(([k, v]) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;color:#64748b;width:140px">${esc(k)}</td><td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;white-space:pre-wrap">${esc(v) || '—'}</td></tr>`).join('\n    ')}
+  </table>
+</div>`,
+    })
+    await db.query(
+      'INSERT INTO activities (entity_type, entity_id, type, description, created_by) VALUES ($1, $2, $3, $4, $5)',
+      ['client', doctor.id, 'invoice_request', `Invoice copies requested for ${range.from} to ${range.to}${note ? `: ${note}` : ''}`, req.user.id],
+    )
+    res.status(201).json({ ok: true })
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message })
+    next(err)
+  }
 })
 
 module.exports = router

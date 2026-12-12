@@ -303,3 +303,79 @@ test('GET /doctors lists the rep\'s doctors; another rep\'s doctor\'s cases are 
     assert.ok(!('evident_status' in cases.body[0]))
   })
 })
+
+// ── Sales, billing, invoice copies ──────────────────────────────────────────
+const todayNy = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+const salesHandler = (clients) => async (sql, params) => {
+  if (/FROM clients WHERE assigned_to = \$1 AND id = \$2/.test(sql)) return { rows: clients.filter((c) => c.assigned_to === params[0] && c.id === params[1]) }
+  if (/FROM evident_invoice_days/.test(sql) && /cl.assigned_to = \$1/.test(sql)) return { rows: [{ doctor_name: 'Dr. Lee', amount: '500.25' }] }
+  if (/FROM cases c/.test(sql) && /cl.assigned_to = \$1/.test(sql)) return { rows: [{ doctor_name: 'Dr. Lee', amount: '800' }, { doctor_name: 'Dr. Kim', amount: '200' }] }
+  if (/FROM evident_invoice_days/.test(sql) && /client_name = \$1/.test(sql)) return { rows: [{ evident_case_number: '10150', patient: 'A', invoice_date: '2026-12-02', amount: '120.50' }, { evident_case_number: '10151', patient: 'B', invoice_date: '2026-12-03', amount: '80' }] }
+  return null
+}
+const CLIENTS = [
+  { id: 'c1', doctor_name: 'Dr. Lee', evident_customer_code: 'A1301', assigned_to: 'rep-1' },
+  { id: 'c2', doctor_name: 'Dr. Other', evident_customer_code: 'KH2108', assigned_to: 'rep-2' },
+]
+
+test('GET /sales this month uses Evident\'s per-rep MTD totals when there', async () => {
+  reset()
+  state.extra.handler = salesHandler(CLIENTS)
+  state.extra.mtd = 1234.5
+  const today = todayNy()
+  await withServer(async (call) => {
+    const r = await call('GET', `/sales?from=${today.slice(0, 8)}01&to=${today}`, REP)
+    assert.equal(r.status, 200)
+    assert.equal(r.body.billed.total, 1234.5)
+    assert.equal(r.body.billed.source, 'evident')
+    assert.equal(r.body.booked.total, 1234.5)
+    assert.deepEqual(r.body.billed.byDoctor, [{ doctor_name: 'Dr. Lee', amount: 500.25 }])
+    assert.equal(r.body.note, null)
+  })
+})
+
+test('GET /sales: no MTD email, or another range, sums the CRM with a note', async () => {
+  reset()
+  state.extra.handler = salesHandler(CLIENTS)
+  state.extra.mtd = null
+  const today = todayNy()
+  await withServer(async (call) => {
+    const r = await call('GET', `/sales?from=${today.slice(0, 8)}01&to=${today}`, REP)
+    assert.equal(r.body.billed.total, 500.25)
+    assert.equal(r.body.billed.source, 'crm')
+    assert.equal(r.body.booked.total, 1000)
+    assert.equal(r.body.note, "From the CRM's case records; may differ slightly from Evident's own per-rep totals.")
+    assert.equal((await call('GET', '/sales?from=2026-12-10&to=2026-12-01', REP)).status, 400)
+  })
+})
+
+test('GET /doctors/:id/billing: the rep\'s own doctor only, labelled not an invoice', async () => {
+  reset()
+  state.extra.handler = salesHandler(CLIENTS)
+  await withServer(async (call) => {
+    assert.equal((await call('GET', '/doctors/c2/billing?from=2026-12-01&to=2026-12-10', REP)).status, 404)
+    const r = await call('GET', '/doctors/c1/billing?from=2026-12-01&to=2026-12-10', REP)
+    assert.equal(r.status, 200)
+    assert.equal(r.body.label, 'Billing summary (not an invoice)')
+    assert.equal(r.body.total, 200.5)
+    assert.equal(r.body.rows.length, 2)
+    assert.equal(r.body.doctor.doctor_name, 'Dr. Lee')
+  })
+})
+
+test('POST /invoice-requests: emails only the office, logs it on the doctor; another rep\'s doctor is 404', async () => {
+  reset()
+  state.extra.handler = salesHandler(CLIENTS)
+  await withServer(async (call) => {
+    assert.equal((await call('POST', '/invoice-requests', REP, { client_id: 'c2', from: '2026-12-01', to: '2026-12-10' })).status, 404)
+    assert.equal(state.emails.length, 0)
+    const r = await call('POST', '/invoice-requests', REP, { client_id: 'c1', from: '2026-12-01', to: '2026-12-10', note: 'for <the> office' })
+    assert.equal(r.status, 201)
+    assert.equal(state.emails.length, 1)
+    assert.equal(state.emails[0].to, 'media@aimdentallab.com')
+    assert.ok(!state.emails[0].cc && !state.emails[0].bcc)
+    assert.equal(state.emails[0].subject, 'Invoice copy request: A1301 Dr. Lee (2026-12-01 to 2026-12-10)')
+    assert.match(state.emails[0].html, /for &lt;the&gt; office/)
+    assert.ok(state.activities.some((a) => a.entity_type === 'client' && a.entity_id === 'c1' && a.type === 'invoice_request'))
+  })
+})
