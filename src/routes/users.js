@@ -151,6 +151,7 @@ router.put('/:id/active', auth, requireAdmin, async (req, res, next) => {
       [req.body.active, req.params.id]
     )
     if (!rows[0]) return res.status(404).json({ error: 'User not found' })
+    auth.forgetActive(rows[0].id)
     res.json(rows[0])
   } catch (err) { next(err) }
 })
