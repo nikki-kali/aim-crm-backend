@@ -67,6 +67,10 @@ async function fakeQuery(sql, params = [], who = 'pool') {
     const l = state.leads.find((x) => x.id === params[0])
     return { rows: l ? [{ ...l }] : [] }
   }
+  if (/FROM leads WHERE id = \$1 AND assigned_to = \$2/i.test(sql) && !/FOR UPDATE/.test(sql)) {
+    const l = state.leads.find((x) => x.id === params[0] && x.assigned_to === params[1])
+    return { rows: l ? [{ ...l }] : [] }
+  }
   if (/FROM leads/i.test(sql) && /assigned_to = \$1/i.test(sql)) {
     return { rows: state.leads.filter((l) => l.assigned_to === params[0]).map((l) => ({ ...l })) }
   }
@@ -411,5 +415,19 @@ test('GET /reports/cases for another rep\'s doctor is 404', async () => {
   state.extra.handler = salesHandler(CLIENTS)
   await withServer(async (call) => {
     assert.equal((await call('GET', '/reports/cases?doctor_id=c2', REP)).status, 404)
+  })
+})
+
+test('GET /leads/:id: own lead with display status; another rep\'s is 404', async () => {
+  reset()
+  state.leads.push(
+    { id: 'l1', doctor_name: 'Dr. A', assigned_to: 'rep-1', status: 'Won', won_confirmed_at: null },
+    { id: 'l2', doctor_name: 'Dr. B', assigned_to: 'rep-2', status: 'Lead' },
+  )
+  await withServer(async (call) => {
+    const r = await call('GET', '/leads/l1', REP)
+    assert.equal(r.status, 200)
+    assert.equal(r.body.display_status, 'Won – waiting for first case')
+    assert.equal((await call('GET', '/leads/l2', REP)).status, 404)
   })
 })

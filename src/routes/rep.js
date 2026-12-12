@@ -93,6 +93,18 @@ router.get('/leads', async (req, res, next) => {
   } catch (err) { next(err) }
 })
 
+// GET /api/rep/leads/:id — one of the rep's leads.
+router.get('/leads/:id', async (req, res, next) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT ${LEAD_COLUMNS} FROM leads WHERE id = $1 AND assigned_to = $2`,
+      [req.params.id, req.repId],
+    )
+    if (!rows[0]) return res.status(404).json({ error: 'Lead not found' })
+    res.json(withDisplay(rows[0]))
+  } catch (err) { next(err) }
+})
+
 // POST /api/rep/leads — add a lead; it gets the next account number in the
 // rep's series for its brand (if the series is set up) and the office is
 // emailed so the Evident account can be created.
