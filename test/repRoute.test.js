@@ -52,6 +52,10 @@ async function fakeQuery(sql, params = [], who = 'pool') {
     state.activities.push(a)
     return { rows: [a] }
   }
+  if (/FROM leads WHERE id = \$1 AND assigned_to = \$2/i.test(sql) && !/FOR UPDATE/.test(sql)) {
+    const l = state.leads.find((x) => x.id === params[0] && x.assigned_to === params[1])
+    return { rows: l ? [{ ...l }] : [] }
+  }
   if (/FROM leads/i.test(sql) && /FOR UPDATE/i.test(sql)) {
     const l = state.leads.find((x) => x.id === params[0] && x.assigned_to === params[1])
     return { rows: l ? [{ ...l }] : [] }
@@ -65,10 +69,6 @@ async function fakeQuery(sql, params = [], who = 'pool') {
   }
   if (/FROM leads/i.test(sql) && /evident_customer_code/.test(sql) && /WHERE id = \$1/.test(sql)) {
     const l = state.leads.find((x) => x.id === params[0])
-    return { rows: l ? [{ ...l }] : [] }
-  }
-  if (/FROM leads WHERE id = \$1 AND assigned_to = \$2/i.test(sql) && !/FOR UPDATE/.test(sql)) {
-    const l = state.leads.find((x) => x.id === params[0] && x.assigned_to === params[1])
     return { rows: l ? [{ ...l }] : [] }
   }
   if (/FROM leads/i.test(sql) && /assigned_to = \$1/i.test(sql)) {
