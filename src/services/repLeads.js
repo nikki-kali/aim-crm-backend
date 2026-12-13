@@ -16,9 +16,10 @@ function leadDisplayStatus(lead) {
 }
 
 // Old leads get a number the first time they move past "Lead"; leads still
-// at "Lead" never use one up.
+// at "Lead" never use one up, and neither do lost ones (no Evident account
+// for a doctor who said no).
 function needsAccountNumber(nextStatus, code) {
-  return nextStatus !== 'Lead' && !code
+  return nextStatus !== 'Lead' && nextStatus !== 'Lost' && !code
 }
 
 function esc(v) {

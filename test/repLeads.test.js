@@ -34,6 +34,7 @@ test('a number is needed once a lead moves past Lead without one', () => {
   assert.equal(needsAccountNumber('Lead', null), false)
   assert.equal(needsAccountNumber('Contacted', null), true)
   assert.equal(needsAccountNumber('Contacted', 'A3101'), false)
+  assert.equal(needsAccountNumber('Lost', null), false, 'a lost lead never gets an Evident account')
 })
 
 test('new-lead email to the office: subject and escaped details', () => {
