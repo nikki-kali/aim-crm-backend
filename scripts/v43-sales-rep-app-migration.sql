@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS rep_account_series (
   created_at   timestamptz DEFAULT NOW(),
   UNIQUE (user_id, brand)
 );
+-- Backend only: no policies, so the public anon key can't read or change it.
+ALTER TABLE rep_account_series ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
 
