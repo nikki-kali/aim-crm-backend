@@ -30,5 +30,15 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
 -- James Delaney was switched off 2026-12-12 (sign-in blocked, leads unassigned).
 UPDATE users SET active = false WHERE email = 'james@aimdentallab.com';
 
--- No series rows yet: waiting on Elizabeth for each rep's numbers. Admins
--- enter them on the Users page.
+-- Series per rep. Elizabeth, 2026-12-15: follow the salesperson set in Evident
+-- today; every series starts at 101; an account keeps its number when it moves
+-- to another rep. In Evident, A3101 is William's and KH3101 is Yoel's.
+-- Not set here, because no Evident account confirms them: Frederick's series,
+-- William's Kings Highway series and Yoel's Aim Dental series. Admins add
+-- those on the Users page. A4 was James's (switched off), so nobody gets it.
+INSERT INTO rep_account_series (user_id, brand, prefix, first_number)
+SELECT u.id, s.brand, s.prefix, 101
+  FROM (VALUES ('williama@aimdentallab.com', 'Aim Dental', 'A3'),
+               ('yoel@khdentallab.com', 'Kings Highway', 'KH3')) AS s(email, brand, prefix)
+  JOIN users u ON u.email = s.email
+ON CONFLICT DO NOTHING;

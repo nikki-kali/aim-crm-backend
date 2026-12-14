@@ -73,7 +73,7 @@ Home screen plus five tabs along the bottom (mockup "A", chosen in the browser):
 
 ### Account numbers
 
-- Each rep has their own series after A (Aim) and KH (Kings Highway), per Elizabeth. **The exact series per rep are not confirmed yet.** A draft email asking Elizabeth is saved in media@'s Gmail.
+- Each rep has their own series after A (Aim) and KH (Kings Highway), per Elizabeth. Elizabeth, 2026-12-15: follow the salesperson set in Evident; every series starts at 101; an account keeps its number when it moves to another rep. **Set: William A3 (Aim), Yoel KH3 (Kings Highway).** Still open: Frederick (his first account isn't in Evident yet) and who owns KH3102 (Elizabeth is asking Ben). A2100 has no salesperson, so it's unassigned.
 - What Evident shows today (Customer List by salesperson, 2026-12-12): James A41xx (A4101–A4157); William's newest A3101; Yoel's newest KH3101; Frederick none. KH3102 (Dr. Nitika) and A2100 (Dr. Shirley) exist with no salesperson. New series appear to start at x101.
 - The rep picks Aim or Kings Highway on the lead; the app assigns the next free number in that rep's series for that brand.
 - "Free" means not used in `evident_customers`, `clients.evident_customer_code`, `cases.evident_customer_code`, or any lead. The `evident_customers` copy is from 2026-11-28, so it can miss accounts made since; numbers handed out by the app are the main guard, and a duplicate check runs on save.
@@ -127,4 +127,4 @@ Uses the existing feedback route (`POST /api/feedback`), which stores it and ema
 
 ## Open questions
 
-1. Each rep's A and KH series (waiting on Elizabeth). The numbering can't go live until this is confirmed.
+1. Frederick's series. William (A3) and Yoel (KH3) are confirmed and set in migration v43.
