@@ -102,14 +102,14 @@ test('no leads yet is quiet; a failure frees the day and tells the approver', as
   assert.match(failed.calls.alerts[0], /smtp down/)
 })
 
-test('on hold until Elizabeth approves: the timer sends nothing and uses up nothing', async () => {
+test('on hold: the timer sends nothing and uses up nothing', async () => {
   const d = { ...jobDeps(), approved: false }
   assert.equal(await runFrederickLeadsReportJob({ today: '2026-12-16', ...d }), 'awaiting-approval')
   assert.deepEqual([d.calls.sends.length, d.calls.claims.length, d.calls.alerts.length], [0, 0, 0])
 })
 
-test('the hold is on by default', async () => {
+test('approved by Elizabeth: the timer sends it by default', async () => {
   const { approved, ...d } = jobDeps()
-  assert.equal(await runFrederickLeadsReportJob({ today: '2026-12-16', ...d }), 'awaiting-approval')
-  assert.equal(d.calls.sends.length, 0)
+  assert.equal(await runFrederickLeadsReportJob({ today: '2026-12-16', ...d }), 'sent')
+  assert.deepEqual(d.calls.sends, ['2026-12-15'])
 })

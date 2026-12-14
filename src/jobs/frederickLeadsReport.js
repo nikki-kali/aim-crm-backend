@@ -13,9 +13,9 @@ const { previousBusinessDay } = require('./yoelDoctorFollowup')
 
 const JOB = 'frederick-leads-report'
 
-// On hold until Elizabeth approves the report (user, 2026-12-15): the timer
-// runs but nothing goes to Frederick. Set to true once she has approved it.
-const APPROVED = false
+// Elizabeth approved the report (user, 2026-12-15). Set to false to put it on
+// hold: the timer still runs, but nothing goes to Frederick.
+const APPROVED = true
 
 const escapeHtml = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
 const alertByEmail = (text) => sendEmail({ to: [APPROVER_EMAIL], subject: "Frederick's leads report was NOT sent", html: `<p>${escapeHtml(text)}</p>` })
