@@ -126,6 +126,12 @@ function groupDoctors(doctors, asOf) {
   return { active, quiet, never }
 }
 
+// The white card every follow-up email sits in (shared with repLeadsReport.js).
+const emailShell = (body) => `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f4f8f8;font-family:-apple-system,'Segoe UI',Arial,sans-serif">
+<div style="max-width:600px;margin:24px auto;background:#ffffff;border:1px solid ${BRAND.line};border-radius:16px;padding:26px 24px;border-top:4px solid ${BRAND.teal}">${body}</div>
+</body></html>`
+
 function section(title, sub, color, head, rows) {
   const th = (t, w, right) => `<td width="${w}" style="padding:0 0 6px;font-size:10px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:${BRAND.slate}${right ? ';text-align:right' : ''}">${t}</td>`
   return `
@@ -163,11 +169,7 @@ function buildYoelFollowupEmail(doctors, asOf) {
     [['Doctor', '100%']],
     never.map((d) => `<tr>${td(doctorCell(d), '100%')}</tr>`))}
   <p style="margin:26px 0 0;font-size:11px;line-height:1.5;color:${BRAND.slate}">Yoel's doctors are the ones with Yoel as the sales rep in the CRM, which follows Evident's Salesperson. Cases come from Evident through the CRM's daily sync and count by booking date. An office with several Evident accounts (Harbor Dental) is one row with all its accounts, as on the leadership dashboard.</p>`
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f4f8f8;font-family:-apple-system,'Segoe UI',Arial,sans-serif">
-<div style="max-width:600px;margin:24px auto;background:#ffffff;border:1px solid ${BRAND.line};border-radius:16px;padding:26px 24px;border-top:4px solid ${BRAND.teal}">${body}</div>
-</body></html>`
-  return { subject, html, counts: { total, active: active.length, quiet: quiet.length, never: never.length } }
+  return { subject, html: emailShell(body), counts: { total, active: active.length, quiet: quiet.length, never: never.length } }
 }
 
 // Builds and sends the follow-up for `asOf`. `to`/`cc`/`bcc` override the
@@ -187,4 +189,8 @@ async function sendYoelFollowup(asOf, { to, cc, bcc, test = false, fetch = fetch
   return { sent: true, subject, counts }
 }
 
-module.exports = { YOEL_EMAIL, FOLLOWUP_RECIPIENTS, SEND_WEEKDAYS, fetchYoelDoctorActivity, groupDoctors, buildYoelFollowupEmail, sendYoelFollowup }
+module.exports = {
+  YOEL_EMAIL, FOLLOWUP_RECIPIENTS, SEND_WEEKDAYS, fetchYoelDoctorActivity, groupDoctors, buildYoelFollowupEmail, sendYoelFollowup,
+  // Shared with Frederick's leads report (repLeadsReport.js).
+  BRAND, escapeHtml, money, shortDate, longDate, monthName, section, td, doctorCell, emailShell,
+}

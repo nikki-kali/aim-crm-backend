@@ -75,8 +75,8 @@ test('parses and combines all 11 report types correctly', () => {
 test('parseAndAggregate exposes companyDailyBookedRows for the Leadership Report customer-detail table', () => {
   const agg = parseAndAggregate(ALL_MESSAGES, { runDate: '2026-09-11' });
   assert.equal(agg.companyDailyBookedRows.length, 94);
-  assert.deepEqual(agg.companyDailyBookedRows[0], { ref: '5569', customerName: 'SUNSET TERRACE', value: 0, salesperson: '' });
-  assert.deepEqual(agg.companyDailyBookedRows[93], { ref: '5663', customerName: 'Dr. ALBERTO GONZALEZ', value: 0, salesperson: 'william' });
+  assert.deepEqual(agg.companyDailyBookedRows[0], { ref: '5569', customerName: 'SUNSET TERRACE', customerCode: 'A1267', value: 0, salesperson: '' });
+  assert.deepEqual(agg.companyDailyBookedRows[93], { ref: '5663', customerName: 'Dr. ALBERTO GONZALEZ', customerCode: 'A1298', value: 0, salesperson: 'william' });
 });
 
 test("Today's Booked Cases table comes from EviSmart's own Daily Booked by Customer table (real Sept 22 email), and is omitted when there are none", () => {
@@ -450,9 +450,9 @@ test('extractCaseTotals returns a real zero with hasData:false when there is no 
 test('extractBookingRows reads every real row from Daily Booking Report - Nadine, dropping the totals row', () => {
   const rows = extractBookingRows(fixture('company-daily-booked-nadine.html'));
   assert.equal(rows.length, 94); // 95 total rows in the fixture minus 1 totals row
-  assert.deepEqual(rows[0], { ref: '5569', customerName: 'SUNSET TERRACE', value: 0, salesperson: '' });
+  assert.deepEqual(rows[0], { ref: '5569', customerName: 'SUNSET TERRACE', customerCode: 'A1267', value: 0, salesperson: '' });
   // Real row with a salesperson attributed — the last real data row in the fixture.
-  assert.deepEqual(rows[rows.length - 1], { ref: '5663', customerName: 'Dr. ALBERTO GONZALEZ', value: 0, salesperson: 'william' });
+  assert.deepEqual(rows[rows.length - 1], { ref: '5663', customerName: 'Dr. ALBERTO GONZALEZ', customerCode: 'A1298', value: 0, salesperson: 'william' });
 });
 
 test('extractBilledRows reads every real row from Daily Billed Report - Nadine, dropping the totals row', () => {

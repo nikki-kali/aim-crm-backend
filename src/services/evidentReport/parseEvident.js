@@ -142,6 +142,7 @@ function extractBookingRows(html) {
   if (!table || table.rows.length === 0) return [];
   const { headers, rows } = table;
   const refCol = findCol(headers, 'Ref');
+  const codeCol = findCol(headers, 'Customer Code');
   const nameCol = findCol(headers, 'Customer Name');
   const valueCol = findCol(headers, 'Sales Value (Total)');
   const salespersonCol = findCol(headers, 'Salesperson');
@@ -152,6 +153,7 @@ function extractBookingRows(html) {
       return {
         ref: (obj[refCol] || '').trim(),
         customerName: (obj[nameCol] || '').trim(),
+        customerCode: (obj[codeCol] || '').trim(),
         value: toNum(obj[valueCol]),
         salesperson: (obj[salespersonCol] || '').trim(),
       };

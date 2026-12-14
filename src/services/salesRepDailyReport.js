@@ -8,6 +8,7 @@ const { renderGoalBarsGif } = require('./goalBarGifRenderer')
 const { checkBookedMtd, previousWeekday, sameMonth } = require('./evidentReport/bookedMtdGuard')
 const { countEviSmartNewDoctors } = require('./evidentReport/eviSmartPrimary')
 const { buildEvidentDay, doctorsOnlyCounts } = require('./evidentReport/evidentDay')
+const { yoelNewDoctorsFromCrm } = require('./yoelNewDoctors')
 const { buildHoldUrl } = require('./reportHold')
 const { todayEt } = require('./cronRuns')
 
@@ -350,15 +351,30 @@ async function eviSmartNewDoctorsForRep(repEmail, dateStr) {
 
 // A doctors-only rep's new doctors for the day's report ({ current, previous,
 // source } from evidentDay's fredNewDoctorsFrom / yoelNewDoctorsFrom), or
-// null when unknown.
-async function doctorsOnlyNewDoctors(dateStr, newDoctorsKey) {
+// null when unknown. Yoel's come from the CRM (yoelNewDoctors.js) until
+// Evident sends a "New Doctors - Yoel" email. `deps` exists for tests.
+async function doctorsOnlyNewDoctors(dateStr, newDoctorsKey, { dayFor = eviSmartDayFor, fromCrm = yoelNewDoctorsFromCrm } = {}) {
+  let found = null
   try {
-    const { extras } = await eviSmartDayFor(dateStr)
-    return (extras && extras[newDoctorsKey]) || null
+    const { extras } = await dayFor(dateStr)
+    found = (extras && extras[newDoctorsKey]) || null
   } catch (err) {
     console.error(`[sales-rep-daily-report] ${newDoctorsKey} lookup failed:`, err.message)
-    return null
   }
+  if (newDoctorsKey !== 'yoelNewDoctors' || (found && found.source === 'report')) return found
+  try {
+    return (await fromCrm(dateStr, { bookingRows: bookingRowsFor })) || found
+  } catch (err) {
+    console.error(`[sales-rep-daily-report] ${newDoctorsKey} from the CRM failed:`, err.message)
+    return found
+  }
+}
+
+// The day's Daily Booking Report rows, or null when that email is not here.
+async function bookingRowsFor(dateStr) {
+  const messages = await fetchEvidentEmailsInRange('subject:"Daily Booking Report - Nadine" newer_than:5d')
+  const message = messages.find((m) => m.date === dateStr)
+  return message ? extractBookingRows(message.html) : null
 }
 
 // Frederick Zareh's (the WhatsApp card reads it too).

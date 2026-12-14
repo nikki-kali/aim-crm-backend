@@ -604,6 +604,18 @@ router.post('/yoel-followup/preview', auth, requireAdmin, async (req, res, next)
   } catch (err) { next(err) }
 })
 
+// POST /api/reports/frederick-leads/preview — admin-only. Emails APPROVER_EMAIL
+// (only) Frederick's Monday/Wednesday/Friday leads report, marked PREVIEW, as
+// of the last business day. The real send is the frederick-leads-report job.
+router.post('/frederick-leads/preview', auth, requireAdmin, async (req, res, next) => {
+  try {
+    const { sendFrederickLeadsReport } = require('../services/repLeadsReport')
+    const result = await sendFrederickLeadsReport(lastBusinessDayEasternDateString(), { to: [APPROVER_EMAIL], test: true })
+    if (!result.sent) return res.status(409).json({ error: `Preview not sent: ${result.reason}` })
+    res.json({ success: true, message: `Preview sent to ${APPROVER_EMAIL}.`, subject: result.subject, counts: result.counts })
+  } catch (err) { next(err) }
+})
+
 // POST /api/reports/sales-rep-daily-report/send-for-approval — admin-only,
 // body: { rep_id }. Same approval-button flow as above, for one rep's
 // Daily Sales Report.

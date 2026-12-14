@@ -15,6 +15,8 @@ salesRepDailyReport.eviSmartNewDoctorsForRep = async (...args) => {
 }
 let fredStub = async () => null
 salesRepDailyReport.frederickNewDoctors = (...args) => fredStub(...args)
+let yoelStub = async () => null
+salesRepDailyReport.doctorsOnlyNewDoctors = (dateStr, key) => (key === 'yoelNewDoctors' ? yoelStub(dateStr) : fredStub(dateStr))
 const { buildWhatsappDailyPost, buildWhatsappImageHtml, pickDailyMessage, buildCaption, isOnPace, newDoctorsSinceLastPost, doctorsOnlyRep } = require('../src/services/whatsappDailyPost')
 
 test('the image and caption have no "acquired this week" section either', async () => {
@@ -228,7 +230,7 @@ test('Frederick: his card shows on the image next to William\'s, and he is not i
   fredStub = async () => ({ current: [doc('Smile Dental', '2026-12-02')], previous: [], source: 'report' })
   try {
     const post = await buildWhatsappDailyPost('2026-12-03', 3)
-    assert.equal(post.doctorReps.length, 1)
+    assert.deepEqual(post.doctorReps.map((r) => r.firstName), ['Frederick', 'Yoel'])
     assert.ok(post.reps.every((r) => r.firstName !== 'Frederick'))
     const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
     assert.match(text, /Frederick This month New doctors 13% 1 of 8 This week 1 of 2 Week goal 50% Smile Dental/)
@@ -247,4 +249,18 @@ test('caption: congratulates Frederick, praises a met weekly goal, and he never 
   assert.doesNotMatch(c, /\d/)
   const c2 = buildCaption({ reps: [], doctorReps: [{ ...fred, weekCur: 1, signedSinceLastPost: [] }], dateStr: '2026-11-16', monthName: 'November' })
   assert.doesNotMatch(c2, /Frederick/)
+})
+
+test('Yoel: his card follows Frederick\'s, with the same goals and his own new doctors (user, 2026-12-15)', async () => {
+  yoelStub = async () => ({ current: [doc('Dr. Ira Biderman', '2026-12-01'), doc('Dr. Shahabuddin', '2026-12-07')], previous: [], source: 'crm' })
+  try {
+    const post = await buildWhatsappDailyPost('2026-12-07', 8)
+    assert.ok(post.reps.every((r) => r.firstName !== 'Yoel'))
+    const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    assert.match(text, /Yoel This month New doctors 25% 2 of 8 This week 1 of 2 Week goal 50% Dr\. Ira Biderman Dr\. Shahabuddin/)
+    assert.ok(text.indexOf('Frederick') < text.indexOf('Yoel'))
+    assert.match(post.caption, /Congratulations, Yoel, on bringing in Dr\. Shahabuddin!/)
+  } finally {
+    yoelStub = async () => null
+  }
 })

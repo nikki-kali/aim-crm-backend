@@ -7,7 +7,7 @@ const {
   lastBusinessDayEasternDateString,
   eviSmartNewDoctorsForRep,
   evidentMtdForRep,
-  frederickNewDoctors,
+  doctorsOnlyNewDoctors,
   DOCTORS_ONLY_REPS,
 } = require('./salesRepDailyReport')
 const { doctorsOnlyCounts } = require('./evidentReport/evidentDay')
@@ -56,14 +56,14 @@ function newDoctorsSinceLastPost(list, dateStr) {
   return (list || []).filter((d) => d.firstCaseIso > after && d.firstCaseIso <= dateStr)
 }
 
-// Frederick Zareh, sales rep since 2026-11-23: his goal is new doctors only,
-// 2 a week and 8 a month (user request, 2026-12-03; no sales target). He gets
-// a doctors-only card and stays out of the sales pace, the team totals and
-// the chart.
-// Goals live in salesRepDailyReport.js (DOCTORS_ONLY_REPS), shared with his
-// Daily Sales Report.
-const { firstName, weekTarget, monthTarget } = DOCTORS_ONLY_REPS['frederick@aimdentallab.com']
-const FREDERICK_GOALS = { firstName, weekTarget, monthTarget }
+// Frederick Zareh, sales rep since 2026-11-23, and Yoel Klein (user,
+// 2026-12-15): their goal is new doctors only, 2 a week and 8 a month (user
+// request, 2026-12-03; no sales target). Each gets a doctors-only card and
+// stays out of the sales pace, the team totals and the chart.
+// Goals live in salesRepDailyReport.js (DOCTORS_ONLY_REPS), shared with their
+// Daily Sales Reports.
+const goalsOf = ({ firstName, weekTarget, monthTarget }) => ({ firstName, weekTarget, monthTarget })
+const FREDERICK_GOALS = goalsOf(DOCTORS_ONLY_REPS['frederick@aimdentallab.com'])
 
 // found = { current, previous } (this and last month's new doctors) or null.
 // A count that can't be known is null, shown as a dash, never 0.
@@ -105,7 +105,7 @@ const joinNames = (names) => (names.length <= 1 ? names.join('') : `${names.slic
 // signed since the last post, "good work" for a rep on pace for the monthly
 // sales goal, and one neutral team-wide nudge when anyone is behind pace.
 // The nudge never names a rep, so no one is singled out negatively.
-// Doctors-only reps (Frederick) get the same congratulations, and "great
+// Doctors-only reps (Frederick, Yoel) get the same congratulations, and "great
 // work" once this week's new-doctor goal is met; they never count toward the
 // sales nudge.
 function buildCaption({ reps, doctorReps = [], dateStr, monthName }) {
@@ -164,7 +164,8 @@ async function buildWhatsappDailyPost(dateStr = lastBusinessDayEasternDateString
     })
   }
   if (reps.length === 0) return null
-  const doctorReps = [doctorsOnlyRep(await frederickNewDoctors(dateStr), dateStr)]
+  const doctorReps = await Promise.all(Object.values(DOCTORS_ONLY_REPS).map(async (r) =>
+    doctorsOnlyRep(await doctorsOnlyNewDoctors(dateStr, r.newDoctorsKey), dateStr, goalsOf(r))))
 
   const team = reps.reduce((t, r) => ({
     salesCur: t.salesCur === null || r.salesCur === null ? null : t.salesCur + r.salesCur, salesTarget: t.salesTarget + r.salesTarget,
@@ -216,19 +217,27 @@ function buildWhatsappImageHtml(post, message) {
   // The new doctors' or practices' names, so the card says who was signed.
   const newDoctorNames = (r) => (r.newDoctorNames && r.newDoctorNames.length ? `
     <div style="margin-top:14px">${r.newDoctorNames.map((n) => `<div style="margin-top:4px;font:500 13px/1.35 'Manrope',sans-serif;color:#fff">${esc(n)}</div>`).join('')}</div>` : '')
-  const card = (r) => `
+  // A lone sales rep's card spans the picture, sales on the left and new
+  // doctors on the right; two or more sit side by side with one column each.
+  const card = (r, i, all) => `
     <div style="${glass};flex:1;border-radius:26px;padding:22px 22px 24px">
       <div style="font:600 17px 'Manrope',sans-serif;color:#fff;letter-spacing:.01em">${esc(r.firstName)}</div>
       <div style="margin-top:10px;height:1px;background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0))"></div>
       <div style="margin-top:14px">${eyebrow('This month', .6)}</div>
-      ${metric('Monthly sales', money(r.salesCur), `of ${whole(r.salesTarget)}`, pctText(r.salesCur, r.salesTarget), pctOf(r.salesCur, r.salesTarget))}
-      ${bookedBilled(r)}
-      ${metric('New doctors', String(r.docsCur), `of ${r.docsTarget}`, `${pctOf(r.docsCur, r.docsTarget)}%`, pctOf(r.docsCur, r.docsTarget))}
-      ${newDoctorNames(r)}
+      <div style="${all.length === 1 ? 'display:flex;gap:44px' : ''}">
+        <div style="flex:1">
+          ${metric('Monthly sales', money(r.salesCur), `of ${whole(r.salesTarget)}`, pctText(r.salesCur, r.salesTarget), pctOf(r.salesCur, r.salesTarget))}
+          ${bookedBilled(r)}
+        </div>
+        <div style="flex:1">
+          ${metric('New doctors', String(r.docsCur), `of ${r.docsTarget}`, `${pctOf(r.docsCur, r.docsTarget)}%`, pctOf(r.docsCur, r.docsTarget))}
+          ${newDoctorNames(r)}
+        </div>
+      </div>
     </div>`
-  // Doctors-only rep (Frederick): a card the same size as William's, next to
-  // it (user, 2026-12-04): this month's new doctors with the same full-width
-  // bar, then this week's in a row styled like William's Booked/Billed row.
+  // Doctors-only reps (Frederick, and Yoel since 2026-12-15): equal cards side
+  // by side under the sales cards: this month's new doctors with the same
+  // full-width bar, then this week's in a row styled like Booked/Billed.
   const count = (n) => (n === null || n === undefined ? '—' : String(n))
   const weekRow = (r) => `
     <div style="margin-top:18px;padding-top:14px;border-top:1px solid rgba(255,255,255,.2);display:flex;gap:12px">
@@ -255,7 +264,7 @@ function buildWhatsappImageHtml(post, message) {
     <div style="font:500 10px 'Manrope',sans-serif;letter-spacing:.26em;text-transform:uppercase;color:rgba(255,255,255,.75)">AIM Dental Laboratory</div>
     <div style="margin-top:8px;font:300 32px/1.1 'Manrope',sans-serif;color:#fff;letter-spacing:-.02em">Sales Team Progress</div>
     <div style="margin-top:6px;font:400 12px 'Manrope',sans-serif;color:rgba(255,255,255,.8)">${dateLabel}</div>
-    <div style="display:flex;gap:16px;margin-top:18px;align-items:stretch">${post.reps.map(card).join('')}${(post.doctorReps || []).map(doctorsCard).join('')}</div>
+    ${[post.reps.map(card), (post.doctorReps || []).map(doctorsCard)].filter((row) => row.length).map((row, i) => `<div style="display:flex;gap:16px;margin-top:${i === 0 ? 18 : 16}px;align-items:stretch">${row.join('')}</div>`).join('')}
     <div style="${glass};margin-top:16px;border-radius:22px;padding:15px 24px;text-align:center;font:400 14px/1.45 'Manrope',sans-serif;color:#fff;letter-spacing:.005em">${esc(message)}</div>
   </div>
 </div></body></html>`

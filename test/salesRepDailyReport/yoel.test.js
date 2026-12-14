@@ -127,3 +127,19 @@ test('Harbor Dental is one row covering its three Evident accounts, as on the le
   assert.match(sql, /c\.evident_customer_code = ANY\(a\.codes\)/)
   assert.match(sql, /ARRAY\(SELECT o\.code FROM office o WHERE o\.office = a0\.acct ORDER BY o\.ord\)/)
 })
+
+test("Yoel's count: Evident's own email first, then the CRM, and Frederick's never uses the CRM", async () => {
+  const report = { current: [{ name: 'E' }], previous: [], source: 'report' }
+  const crm = { current: [{ name: 'C' }], previous: [], source: 'crm' }
+  const zero = { current: [], previous: [], source: 'noBookings' }
+  const pick = (extras, fromCrm, key = 'yoelNewDoctors') => s.doctorsOnlyNewDoctors('2026-12-11', key, {
+    dayFor: async () => { if (extras instanceof Error) throw extras; return { extras } },
+    fromCrm: async () => fromCrm,
+  })
+  assert.equal(await pick({ yoelNewDoctors: report }, crm), report)
+  assert.equal(await pick({ yoelNewDoctors: null }, crm), crm)
+  assert.equal(await pick({ yoelNewDoctors: zero }, crm), crm)
+  assert.equal(await pick({ yoelNewDoctors: zero }, null), zero)
+  assert.equal(await pick(new Error('gmail down'), crm), crm)
+  assert.equal(await pick({ fredNewDoctors: null }, crm, 'fredNewDoctors'), null)
+})

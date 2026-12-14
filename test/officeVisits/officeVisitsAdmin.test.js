@@ -89,7 +89,7 @@ test('POST / (rep-scheduled) creates an approved booking with no email and skips
   const server = await startServer()
   let bookingId
   try {
-    const { rows: [rep] } = await db.query(`SELECT id, email FROM users WHERE email='james@aimdentallab.com'`)
+    const { rows: [rep] } = await db.query(`SELECT id, email FROM users WHERE email='frederick@aimdentallab.com'`)
     const token = authedToken({ id: rep.id, email: rep.email, role: 'sales_rep' })
     const res = await call(server, 'POST', '/api/office-visits-admin', {
       token,
@@ -131,7 +131,7 @@ test('PUT /:id/reschedule sets a confirmed date/time and status approved', async
   const server = await startServer()
   let bookingId
   try {
-    const { rows: [rep] } = await db.query(`SELECT id, email FROM users WHERE email='james@aimdentallab.com'`)
+    const { rows: [rep] } = await db.query(`SELECT id, email FROM users WHERE email='frederick@aimdentallab.com'`)
     const { rows: [booking] } = await db.query(
       `INSERT INTO office_visit_bookings (source, contact_name, phone, email, status, assigned_rep_id)
        VALUES ('public_form','Jane','555-0100','jane@example.com','time_suggested',$1) RETURNING id`,
@@ -156,7 +156,7 @@ test('GET / returns pending bookings with their approve/suggest-time tokens', as
   const server = await startServer()
   let bookingId
   try {
-    const { rows: [rep] } = await db.query(`SELECT id, email FROM users WHERE email='james@aimdentallab.com'`)
+    const { rows: [rep] } = await db.query(`SELECT id, email FROM users WHERE email='frederick@aimdentallab.com'`)
     const token = authedToken({ id: rep.id, email: rep.email, role: 'sales_rep' })
     const { rows: [pendingBooking] } = await db.query(
       `INSERT INTO office_visit_bookings (source, contact_name, phone, status, assigned_rep_id) VALUES ('public_form','Pending Co','555-0170','pending',$1) RETURNING id`,
@@ -183,10 +183,10 @@ test('GET / re-issues tokens for a pending booking whose original tokens expired
   const server = await startServer()
   let bookingId
   try {
-    const { rows: [james] } = await db.query(`SELECT id, email FROM users WHERE email='james@aimdentallab.com'`)
+    const { rows: [frederick] } = await db.query(`SELECT id, email FROM users WHERE email='frederick@aimdentallab.com'`)
     const { rows: [booking] } = await db.query(
       `INSERT INTO office_visit_bookings (source, contact_name, phone, status, assigned_rep_id) VALUES ('public_form','Old Pending','555-0171','pending',$1) RETURNING id`,
-      [james.id]
+      [frederick.id]
     )
     bookingId = booking.id
     // Simulate a token that expired 7+ days ago — same shape createToken
@@ -196,7 +196,7 @@ test('GET / re-issues tokens for a pending booking whose original tokens expired
       [bookingId]
     )
 
-    const token = authedToken({ id: james.id, email: james.email, role: 'sales_rep' })
+    const token = authedToken({ id: frederick.id, email: frederick.email, role: 'sales_rep' })
     const res = await call(server, 'GET', '/api/office-visits-admin', { token })
     const pending = res.body.find((b) => b.id === bookingId)
     assert.ok(pending.approve_token, 'a fresh approve_token must be issued')
@@ -214,7 +214,7 @@ test('a scoped rep (staff/sales_rep) does NOT see another rep\'s assigned bookin
   const server = await startServer()
   let bookingId
   try {
-    const { rows: [james] } = await db.query(`SELECT id, email FROM users WHERE email='james@aimdentallab.com'`)
+    const { rows: [frederick] } = await db.query(`SELECT id, email FROM users WHERE email='frederick@aimdentallab.com'`)
     const { rows: [william] } = await db.query(`SELECT id, email FROM users WHERE email='williama@aimdentallab.com'`)
     const { rows: [booking] } = await db.query(
       `INSERT INTO office_visit_bookings (source, contact_name, phone, status, assigned_rep_id) VALUES ('public_form','Williams Only','555-0180','pending',$1) RETURNING id`,
@@ -222,10 +222,10 @@ test('a scoped rep (staff/sales_rep) does NOT see another rep\'s assigned bookin
     )
     bookingId = booking.id
 
-    const jamesToken = authedToken({ id: james.id, email: james.email, role: 'sales_rep' })
-    const res = await call(server, 'GET', '/api/office-visits-admin', { token: jamesToken })
+    const frederickToken = authedToken({ id: frederick.id, email: frederick.email, role: 'sales_rep' })
+    const res = await call(server, 'GET', '/api/office-visits-admin', { token: frederickToken })
     assert.equal(res.status, 200)
-    assert.ok(!res.body.some((b) => b.id === bookingId), "James must not see William's booking")
+    assert.ok(!res.body.some((b) => b.id === bookingId), "Frederick must not see William's booking")
 
     const williamToken = authedToken({ id: william.id, email: william.email, role: 'sales_rep' })
     const williamRes = await call(server, 'GET', '/api/office-visits-admin', { token: williamToken })
@@ -240,12 +240,12 @@ test('a scoped rep DOES see an unassigned booking in GET / (so it can still be p
   const server = await startServer()
   let bookingId
   try {
-    const { rows: [james] } = await db.query(`SELECT id, email FROM users WHERE email='james@aimdentallab.com'`)
+    const { rows: [frederick] } = await db.query(`SELECT id, email FROM users WHERE email='frederick@aimdentallab.com'`)
     const { rows: [booking] } = await db.query(
       `INSERT INTO office_visit_bookings (source, contact_name, phone, status) VALUES ('public_form','Unassigned Co','555-0190','pending') RETURNING id`
     )
     bookingId = booking.id
-    const token = authedToken({ id: james.id, email: james.email, role: 'sales_rep' })
+    const token = authedToken({ id: frederick.id, email: frederick.email, role: 'sales_rep' })
     const res = await call(server, 'GET', '/api/office-visits-admin', { token })
     assert.ok(res.body.some((b) => b.id === bookingId), 'an unassigned booking must stay visible to every scoped rep')
   } finally {
@@ -278,16 +278,16 @@ test('a scoped rep gets 403 rescheduling another rep\'s booking', async () => {
   const server = await startServer()
   let bookingId
   try {
-    const { rows: [james] } = await db.query(`SELECT id, email FROM users WHERE email='james@aimdentallab.com'`)
+    const { rows: [frederick] } = await db.query(`SELECT id, email FROM users WHERE email='frederick@aimdentallab.com'`)
     const { rows: [william] } = await db.query(`SELECT id FROM users WHERE email='williama@aimdentallab.com'`)
     const { rows: [booking] } = await db.query(
       `INSERT INTO office_visit_bookings (source, contact_name, phone, status, assigned_rep_id) VALUES ('public_form','Williams Booking','555-0177','time_suggested',$1) RETURNING id`,
       [william.id]
     )
     bookingId = booking.id
-    const jamesToken = authedToken({ id: james.id, email: james.email, role: 'sales_rep' })
+    const frederickToken = authedToken({ id: frederick.id, email: frederick.email, role: 'sales_rep' })
     const res = await call(server, 'PUT', `/api/office-visits-admin/${bookingId}/reschedule`, {
-      token: jamesToken, body: { confirmed_date: '2026-10-22', confirmed_time: '15:00' },
+      token: frederickToken, body: { confirmed_date: '2026-10-22', confirmed_time: '15:00' },
     })
     assert.equal(res.status, 403)
     const { rows: after } = await db.query(`SELECT status FROM office_visit_bookings WHERE id = $1`, [bookingId])
