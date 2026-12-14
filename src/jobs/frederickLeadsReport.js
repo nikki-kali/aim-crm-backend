@@ -13,10 +13,18 @@ const { previousBusinessDay } = require('./yoelDoctorFollowup')
 
 const JOB = 'frederick-leads-report'
 
+// On hold until Elizabeth approves the report (user, 2026-12-15): the timer
+// runs but nothing goes to Frederick. Set to true once she has approved it.
+const APPROVED = false
+
 const escapeHtml = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
 const alertByEmail = (text) => sendEmail({ to: [APPROVER_EMAIL], subject: "Frederick's leads report was NOT sent", html: `<p>${escapeHtml(text)}</p>` })
 
-async function runFrederickLeadsReportJob({ source = 'cron', today = todayEt(), send = sendFrederickLeadsReport, alertApprover = alertByEmail, claim = claimJobRun, release = releaseJobRun } = {}) {
+async function runFrederickLeadsReportJob({ source = 'cron', today = todayEt(), approved = APPROVED, send = sendFrederickLeadsReport, alertApprover = alertByEmail, claim = claimJobRun, release = releaseJobRun } = {}) {
+  if (!approved) {
+    console.log(`[${JOB}] ${today}: on hold until approved; nothing sent (${source})`)
+    return 'awaiting-approval'
+  }
   if (!SEND_WEEKDAYS.has(new Date(`${today}T00:00:00Z`).getUTCDay())) {
     console.log(`[${JOB}] ${today} is not a Monday, Wednesday or Friday; nothing to send (${source})`)
     return 'not-a-send-day'
