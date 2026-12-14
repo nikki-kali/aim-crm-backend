@@ -18,7 +18,7 @@ const {
   REP_LEAD_STATUSES,
   leadDisplayStatus,
   needsAccountNumber,
-  notifyNumberAssigned,
+  notifyOffice,
   OFFICE_EMAIL,
 } = require('../services/repLeads')
 
@@ -141,11 +141,10 @@ router.post('/leads', async (req, res, next) => {
         cols.map((c) => values[c]),
       )
       const numbered = await assignAccountNumber(q, row.id)
-      return { ...row, evident_customer_code: numbered.code, numbered: numbered.reason === 'assigned' }
+      return { ...row, evident_customer_code: numbered.code }
     })
 
-    if (lead.numbered) await notifyNumberAssigned(lead, await repNameFor(req))
-    delete lead.numbered
+    await notifyOffice(lead, await repNameFor(req))
     res.status(201).json(withDisplay(lead))
   } catch (err) { next(err) }
 })
@@ -174,11 +173,14 @@ router.put('/leads/:id/status', async (req, res, next) => {
          WHERE id = $2 RETURNING *`,
         [status, req.params.id, leavingLead],
       )
-      let numbered = false
+      let tellOffice = false
       if (needsAccountNumber(status, before.evident_customer_code)) {
         const r = await assignAccountNumber(q, row.id)
         row.evident_customer_code = r.code
-        numbered = r.reason === 'assigned'
+        // No series yet: leads added in this app were already emailed when
+        // they were added, so only older ones are, as they leave "Lead".
+        tellOffice = r.reason === 'assigned'
+          || (r.reason === 'no-series' && leavingLead && row.created_via !== 'rep_app')
       }
       if (before.status !== status) {
         await q.query(
@@ -186,12 +188,12 @@ router.put('/leads/:id/status', async (req, res, next) => {
           ['lead', row.id, 'status_change', `Status changed to ${status}`, req.user.id],
         )
       }
-      return { row, numbered }
+      return { row, tellOffice }
     })
 
     if (result.notFound) return res.status(404).json({ error: 'Lead not found' })
     if (result.locked) return res.status(409).json({ error: 'This doctor already has a case booked, so the status stays Won.' })
-    if (result.numbered) await notifyNumberAssigned(result.row, await repNameFor(req))
+    if (result.tellOffice) await notifyOffice(result.row, await repNameFor(req))
     res.json(withDisplay(result.row))
   } catch (err) { next(err) }
 })

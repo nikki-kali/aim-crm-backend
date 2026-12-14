@@ -47,6 +47,17 @@ test('new-lead email to the office: subject and escaped details', () => {
   for (const v of ['A3102', 'Aim Dental', 'Test Dental', '718', 't@x.com', '1 Main', 'William Alexander']) assert.ok(html.includes(v), v)
 })
 
+test('new-lead email without an account number says so and what to do', () => {
+  const { subject, html } = newLeadEmail({
+    lead: { doctor_name: 'Dr. Test', brand: 'Kings Highway', evident_customer_code: null },
+    repName: 'William Alexander',
+  })
+  assert.equal(subject, 'New lead, no account number yet: Dr. Test (William Alexander)')
+  assert.match(html, /William Alexander has no account number series for Kings Highway yet/)
+  assert.ok(!/with the account number below/.test(html))
+  assert.ok(!/null|undefined/.test(subject + html))
+})
+
 test('convertLeadToClient on a numbered lead marks it Won but creates no client', async () => {
   dbCalls.length = 0
   dbLead = { id: 'l1', doctor_name: 'Dr. Test', evident_customer_code: 'A3101', converted_to_client_id: null, assigned_to: 'u1' }

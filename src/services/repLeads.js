@@ -29,9 +29,16 @@ function esc(v) {
 }
 
 function newLeadEmail({ lead, repName }) {
-  const subject = `New lead for Evident: ${lead.evident_customer_code} ${lead.doctor_name} (${repName})`
+  const code = lead.evident_customer_code
+  const subject = code
+    ? `New lead for Evident: ${code} ${lead.doctor_name} (${repName})`
+    : `New lead, no account number yet: ${lead.doctor_name} (${repName})`
+  const heading = code ? 'New lead for Evident' : 'New lead, no account number yet'
+  const intro = code
+    ? 'Please create this account in Evident with the account number below.'
+    : `${repName} has no account number series for ${lead.brand} yet. Add one on the CRM's Users page. The lead gets its number the next time its status changes to Contacted or later, and another email comes here then.`
   const rows = [
-    ['Account number', lead.evident_customer_code],
+    ['Account number', code || 'Not set yet'],
     ['Sales rep', repName],
     ['Brand', lead.brand],
     ['Doctor', lead.doctor_name],
@@ -42,8 +49,8 @@ function newLeadEmail({ lead, repName }) {
     ['Notes', lead.notes],
   ]
   const html = `<div style="font-family:Arial,sans-serif;color:#1f2937;max-width:560px">
-  <h2 style="margin:0 0 4px;color:#207290;font-size:18px">New lead for Evident</h2>
-  <p style="margin:0 0 16px;font-size:13px;color:#64748b">Please create this account in Evident with the account number below.</p>
+  <h2 style="margin:0 0 4px;color:#207290;font-size:18px">${esc(heading)}</h2>
+  <p style="margin:0 0 16px;font-size:13px;color:#64748b">${esc(intro)}</p>
   <table style="border-collapse:collapse;width:100%;font-size:14px">
     ${rows.map(([k, v]) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;color:#64748b;width:140px;vertical-align:top">${esc(k)}</td><td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;white-space:pre-wrap">${esc(v) || '—'}</td></tr>`).join('\n    ')}
   </table>
@@ -51,9 +58,10 @@ function newLeadEmail({ lead, repName }) {
   return { subject, html }
 }
 
-// One email per number assigned, to the office only. Never fails the
-// request that triggered it.
-async function notifyNumberAssigned(lead, repName) {
+// Tells the office (only) about a new lead: one email when its number is
+// assigned, or one saying it has none yet because the rep has no series for
+// that brand. Never fails the request that triggered it.
+async function notifyOffice(lead, repName) {
   try {
     const { subject, html } = newLeadEmail({ lead, repName })
     await sendEmail({ to: OFFICE_EMAIL, subject, html })
@@ -128,5 +136,5 @@ module.exports = {
   leadDisplayStatus,
   needsAccountNumber,
   newLeadEmail,
-  notifyNumberAssigned,
+  notifyOffice,
 }

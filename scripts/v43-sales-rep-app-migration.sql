@@ -32,13 +32,14 @@ UPDATE users SET active = false WHERE email = 'james@aimdentallab.com';
 
 -- Series per rep. Elizabeth, 2026-12-15: follow the salesperson set in Evident
 -- today; every series starts at 101; an account keeps its number when it moves
--- to another rep. In Evident, A3101 is William's and KH3101 is Yoel's.
--- Not set here, because no Evident account confirms them: Frederick's series,
--- William's Kings Highway series and Yoel's Aim Dental series. Admins add
--- those on the Users page. A4 was James's (switched off), so nobody gets it.
+-- to another rep. In Evident, A3101 is William's and KH3101 is Yoel's; A5 is
+-- Frederick's (confirmed by the owner, 2026-12-15). William and Frederick have
+-- no Kings Highway series and Yoel no Aim Dental one yet: admins add those on
+-- the Users page. A4 was James's (switched off), so nobody gets it.
 INSERT INTO rep_account_series (user_id, brand, prefix, first_number)
 SELECT u.id, s.brand, s.prefix, 101
   FROM (VALUES ('williama@aimdentallab.com', 'Aim Dental', 'A3'),
+               ('frederick@aimdentallab.com', 'Aim Dental', 'A5'),
                ('yoel@khdentallab.com', 'Kings Highway', 'KH3')) AS s(email, brand, prefix)
   JOIN users u ON u.email = s.email
 ON CONFLICT DO NOTHING;

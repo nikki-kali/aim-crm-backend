@@ -173,14 +173,34 @@ test('POST /leads saves the lead for the rep, numbers it in the same transaction
   })
 })
 
-test('POST /leads with no series yet: saved, no number, no email', async () => {
+test('POST /leads with no series yet: saved, no number, media@ still hears about it once', async () => {
   reset()
   state.assignResult = { code: null, reason: 'no-series' }
   await withServer(async (call) => {
     const r = await call('POST', '/leads', REP, NEW_LEAD)
     assert.equal(r.status, 201)
     assert.equal(r.body.evident_customer_code, null)
-    assert.equal(state.emails.length, 0)
+    assert.equal(r.body.numbered, undefined)
+    assert.equal(state.emails.length, 1)
+    assert.equal(state.emails[0].to, 'media@aimdentallab.com')
+    assert.equal(state.emails[0].subject, 'New lead, no account number yet: Dr. Test (William Alexander)')
+    // Moving that lead on later, still without a series, doesn't email again.
+    const moved = await call('PUT', `/leads/${state.leads[0].id}/status`, REP, { status: 'Contacted' })
+    assert.equal(moved.status, 200)
+    assert.equal(state.emails.length, 1)
+  })
+})
+
+test('PUT Lead -> Contacted with no series: an older lead is emailed as not numbered yet', async () => {
+  reset()
+  state.assignResult = { code: null, reason: 'no-series' }
+  state.leads.push({ id: 'l1', doctor_name: 'Dr. A', assigned_to: 'rep-1', status: 'Lead', evident_customer_code: null, created_via: null })
+  await withServer(async (call) => {
+    assert.equal((await call('PUT', '/leads/l1/status', REP, { status: 'Contacted' })).status, 200)
+    assert.equal(state.emails.length, 1)
+    assert.match(state.emails[0].subject, /^New lead, no account number yet: Dr\. A/)
+    assert.equal((await call('PUT', '/leads/l1/status', REP, { status: 'Proposal' })).status, 200)
+    assert.equal(state.emails.length, 1)
   })
 })
 
