@@ -258,6 +258,44 @@ async function evidentMtdForRep(repEmail, dateStr, kind = 'billed') {
   }
 }
 
+// A doctors-only rep's (Frederick, Yoel) month-to-date total for the WhatsApp
+// picture (user, 2026-12-15), from the same Evident figures as William's.
+// Evident has a column only for reps with sales that month, so no column means
+// $0, but only when the columns we read add up to the company total: otherwise
+// the rep could be under a name we don't recognize, and the answer is null
+// (shown as a dash), as it is when the email isn't available.
+function repMtdOrZero(byRep, key, company) {
+  if (!byRep) return null
+  if (byRep[key] !== undefined && byRep[key] !== null) return Number(byRep[key])
+  if (company !== undefined && company !== null && Math.abs(repColumnsTotal(byRep) - Number(company)) > 1) return null
+  return 0
+}
+
+async function doctorsOnlyRepMtd(repKey, dateStr, kind = 'billed') {
+  try {
+    const byRep = await fetchMtdByRepAsOf(dateStr, kind)
+    const { totals } = await eviSmartDayFor(dateStr)
+    const day = totals && totals.repMtd && totals.repMtd[kind === 'billed' ? 'billed' : 'booked']
+    return repMtdOrZero(byRep, repKey, day ? day.company : null)
+  } catch (err) {
+    console.error(`[sales-rep-daily-report] failed to fetch Evident MTD ${kind} for ${repKey} as of ${dateStr}:`, err.message)
+    return null
+  }
+}
+
+// The monthly sales goal set for a rep in the CRM for dateStr's month, or null
+// when none is set. Unlike computeMonthlySalesGoal there is no default amount.
+async function setMonthlySalesTarget(repEmail, dateStr) {
+  const { start, end } = monthWindow(dateStr)
+  const { rows: [goal] } = await db.query(
+    `SELECT g.target FROM goals g JOIN users u ON u.id = g.rep_id
+      WHERE u.email = $1 AND g.metric = 'monthly_revenue' AND g.period_start >= $2 AND g.period_end <= $3
+      ORDER BY g.created_at DESC LIMIT 1`,
+    [repEmail, start, end]
+  )
+  return goal && Number(goal.target) > 0 ? Number(goal.target) : null
+}
+
 // Company month-to-date total (every rep plus N/A) from the same email.
 async function evidentMtdCompanyTotal(dateStr, kind) {
   try {
@@ -997,6 +1035,9 @@ module.exports = {
   pickMtdSource,
   summarizeBilledRows,
   evidentMtdForRep,
+  repMtdOrZero,
+  doctorsOnlyRepMtd,
+  setMonthlySalesTarget,
   evidentMtdCompanyTotal,
   lastDayOfPriorMonth,
   applySalesFromEvidentMtd,

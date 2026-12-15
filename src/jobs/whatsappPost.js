@@ -19,7 +19,8 @@ const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 // The picture shows every figure, so a rep's billed or booked figure that
 // Evident didn't provide (null) must stop the post. The caption carries no
 // figures, but "undefined" or "NaN" in it still means something broke.
-const hasMissingNumbers = (post) => (post.reps || []).some((r) => [r.salesCur, r.bookedCur].some((v) => v === null || v === undefined || Number.isNaN(v)))
+// Frederick's and Yoel's cards show sales too since 2026-12-15 (doctorReps).
+const hasMissingNumbers = (post) => [...(post.reps || []), ...(post.doctorReps || [])].some((r) => [r.salesCur, r.bookedCur].some((v) => v === null || v === undefined || Number.isNaN(v)))
   || /undefined|NaN/.test(String(post.caption))
 
 // Pure orchestration (every dependency passed in) so each outcome is tested.

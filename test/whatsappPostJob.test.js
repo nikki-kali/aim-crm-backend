@@ -74,6 +74,19 @@ test('a figure Evident did not provide (null) is never sent; the approver is ale
   }
 })
 
+test("Frederick's or Yoel's missing sales figure stops the post too; a real $0 does not", async () => {
+  const withYoel = (yoel) => make({ buildPost: async () => ({ ...POST, doctorReps: [{ salesCur: 0, bookedCur: 0 }, yoel] }) })
+  for (const yoel of [{ salesCur: null, bookedCur: 5 }, { salesCur: 5, bookedCur: null }]) {
+    const { deps, calls } = withYoel(yoel)
+    assert.equal(await runWhatsappPost(deps), 'failed')
+    assert.equal(calls.send.length, 0)
+    assert.equal(calls.alert.length, 1)
+  }
+  const { deps, calls } = withYoel({ salesCur: 8683.99, bookedCur: 6115.98 })
+  assert.equal(await runWhatsappPost(deps), 'sent')
+  assert.equal(calls.send.length, 1)
+})
+
 test('a caption showing "undefined" or "NaN" is never sent', async () => {
   for (const bad of ['Great work, undefined!', 'NaN']) {
     const { deps, calls } = make({ buildPost: async () => ({ ...POST, caption: bad }) })

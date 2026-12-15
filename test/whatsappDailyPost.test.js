@@ -17,6 +17,12 @@ let fredStub = async () => null
 salesRepDailyReport.frederickNewDoctors = (...args) => fredStub(...args)
 let yoelStub = async () => null
 salesRepDailyReport.doctorsOnlyNewDoctors = (dateStr, key) => (key === 'yoelNewDoctors' ? yoelStub(dateStr) : fredStub(dateStr))
+// Frederick's and Yoel's sales: the same Evident emails, and their CRM goal.
+let repMtdStub = async () => 0
+salesRepDailyReport.doctorsOnlyRepMtd = (...args) => repMtdStub(...args)
+let targetStub = async () => null
+salesRepDailyReport.setMonthlySalesTarget = (...args) => targetStub(...args)
+const { repMtdOrZero } = salesRepDailyReport
 const { buildWhatsappDailyPost, buildWhatsappImageHtml, pickDailyMessage, buildCaption, isOnPace, newDoctorsSinceLastPost, doctorsOnlyRep } = require('../src/services/whatsappDailyPost')
 
 test('the image and caption have no "acquired this week" section either', async () => {
@@ -95,7 +101,7 @@ test('each rep shows month-to-date BOOKED and BILLED (both from Evident) on the 
     assert.equal(post.reps.find((r) => r.firstName === 'James'), undefined)
     assert.equal(post.team.bookedCur, 532.49)
     assert.doesNotMatch(post.caption, /\$|Booked|Billed/)
-    const text = buildWhatsappImageHtml(post, 'msg').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    const text = buildWhatsappImageHtml(post, 'msg').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ')
     assert.match(text, /William Alexander|William/)
     assert.match(text, /Booked \$532 Billed \$570/)
     assert.doesNotMatch(text, /James|\$261/)
@@ -124,7 +130,7 @@ test('the new doctor or practice names appear under each rep on the image', asyn
     const william = post.reps.find((r) => r.firstName === 'William')
     assert.deepEqual(william.newDoctorNames, ['Dr. Idelle Brand', 'Domino Dental'])
     assert.equal(post.reps.length, 1, 'William only: James was removed 2026-12-04')
-    const text = buildWhatsappImageHtml(post, 'msg').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    const text = buildWhatsappImageHtml(post, 'msg').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ')
     assert.match(text, /Dr\. Idelle Brand/)
     assert.match(text, /Domino Dental/)
   } finally {
@@ -219,23 +225,27 @@ test('Frederick: unknown counts stay unknown (a dash), never 0', () => {
   const noPrev = doctorsOnlyRep({ current: [], previous: null }, '2026-12-03')
   assert.deepEqual([noPrev.monthCur, noPrev.weekCur], [0, null])
   const html = buildWhatsappImageHtml({ dateStr: '2026-12-03', reps: [], doctorReps: [none] }, 'msg')
-  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ')
   assert.match(text, /Frederick/)
-  assert.match(text, /This month — — of 8/)
-  assert.match(text, /This week — — of 2/)
+  assert.match(text, /Monthly sales — no goal set/)
+  assert.match(text, /Booked — Billed —/)
+  assert.match(text, /New doctors — — of 8/)
   assert.doesNotMatch(html, /NaN|undefined|null/)
 })
 
 test('Frederick: his card shows on the image next to William\'s, and he is not in the sales team totals', async () => {
   fredStub = async () => ({ current: [doc('Smile Dental', '2026-12-02')], previous: [], source: 'report' })
+  targetStub = async (email) => (email === 'frederick@aimdentallab.com' ? 15000 : null)
   try {
     const post = await buildWhatsappDailyPost('2026-12-03', 3)
     assert.deepEqual(post.doctorReps.map((r) => r.firstName), ['Frederick', 'Yoel'])
     assert.ok(post.reps.every((r) => r.firstName !== 'Frederick'))
-    const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
-    assert.match(text, /Frederick New doctors This month 13% 1 of 8 This week 50% 1 of 2 Smile Dental/)
+    const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ')
+    assert.match(text, /Frederick This month Monthly sales 0% \$0 of \$15,000 Booked \$0 Billed \$0 New doctors 13% 1 of 8 Smile Dental/)
+    assert.equal(post.team.salesTarget, post.reps.reduce((n, r) => n + r.salesTarget, 0), 'his goal is not in the team total')
     assert.ok(text.indexOf('William') < text.indexOf('Frederick'))
   } finally {
+    targetStub = async () => null
     fredStub = async () => null
   }
 })
@@ -253,15 +263,18 @@ test('caption: congratulates Frederick, praises a met weekly goal, and he never 
 
 test('Yoel: his card follows Frederick\'s, with the same goals and his own new doctors (user, 2026-12-15)', async () => {
   yoelStub = async () => ({ current: [doc('Dr. Ira Biderman', '2026-12-01'), doc('Dr. Shahabuddin', '2026-12-07')], previous: [], source: 'crm' })
+  repMtdStub = async (key, dateStr, kind) => (key === 'yoel' ? (kind === 'billed' ? 8683.99 : 6115.98) : 0)
   try {
     const post = await buildWhatsappDailyPost('2026-12-07', 8)
     assert.ok(post.reps.every((r) => r.firstName !== 'Yoel'))
-    const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
-    assert.match(text, /Yoel New doctors This month 25% 2 of 8 This week 50% 1 of 2 Dr\. Ira Biderman Dr\. Shahabuddin/)
+    const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ')
+    // No sales goal is set for him in the CRM: the card says so, no made-up goal.
+    assert.match(text, /Yoel This month Monthly sales \$8,684 no goal set Booked \$6,116 Billed \$8,684 New doctors 25% 2 of 8 Dr\. Ira Biderman Dr\. Shahabuddin/)
     assert.ok(text.indexOf('Frederick') < text.indexOf('Yoel'))
     assert.match(post.caption, /Congratulations, Yoel, on bringing in Dr\. Shahabuddin!/)
   } finally {
     yoelStub = async () => null
+    repMtdStub = async () => 0
   }
 })
 
@@ -275,4 +288,13 @@ test('every card is full width, one under another (user, 2026-12-15)', () => {
   const cards = html.match(/<div style="margin-top:1[48]px">\s*<div style="[^"]*border-radius:26px[^"]*">/g) || []
   assert.equal(cards.length, 3, 'each card sits in its own row')
   assert.ok(cards.every((c) => !/flex/.test(c)))
+})
+
+test('a rep with no column in Evident has $0 only when the columns add up to the company total', () => {
+  const byRep = { na: 60, james: 0, william: 40, yoel: 100 }
+  assert.equal(repMtdOrZero(byRep, 'yoel', 200), 100)
+  assert.equal(repMtdOrZero(byRep, 'fred', 200), 0)
+  // $50 sits under a name the parser doesn't know: it may be his, so it is unknown.
+  assert.equal(repMtdOrZero(byRep, 'fred', 250), null)
+  assert.equal(repMtdOrZero(null, 'fred', 200), null)
 })

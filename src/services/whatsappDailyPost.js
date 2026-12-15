@@ -8,6 +8,8 @@ const {
   eviSmartNewDoctorsForRep,
   evidentMtdForRep,
   doctorsOnlyNewDoctors,
+  doctorsOnlyRepMtd,
+  setMonthlySalesTarget,
   DOCTORS_ONLY_REPS,
 } = require('./salesRepDailyReport')
 const { doctorsOnlyCounts } = require('./evidentReport/evidentDay')
@@ -58,8 +60,9 @@ function newDoctorsSinceLastPost(list, dateStr) {
 
 // Frederick Zareh, sales rep since 2026-11-23, and Yoel Klein (user,
 // 2026-12-15): their goal is new doctors only, 2 a week and 8 a month (user
-// request, 2026-12-03; no sales target). Each gets a doctors-only card and
-// stays out of the sales pace, the team totals and the chart.
+// request, 2026-12-03). Since 2026-12-15 (user) their cards are set up like
+// William's, with monthly sales, booked and billed too; they still stay out of
+// the sales pace, the team totals and the chart.
 // Goals live in salesRepDailyReport.js (DOCTORS_ONLY_REPS), shared with their
 // Daily Sales Reports.
 const goalsOf = ({ firstName, weekTarget, monthTarget }) => ({ firstName, weekTarget, monthTarget })
@@ -164,8 +167,15 @@ async function buildWhatsappDailyPost(dateStr = lastBusinessDayEasternDateString
     })
   }
   if (reps.length === 0) return null
-  const doctorReps = await Promise.all(Object.values(DOCTORS_ONLY_REPS).map(async (r) =>
-    doctorsOnlyRep(await doctorsOnlyNewDoctors(dateStr, r.newDoctorsKey), dateStr, goalsOf(r))))
+  const doctorReps = await Promise.all(Object.entries(DOCTORS_ONLY_REPS).map(async ([email, r]) => {
+    const [found, salesCur, bookedCur, salesTarget] = await Promise.all([
+      doctorsOnlyNewDoctors(dateStr, r.newDoctorsKey),
+      doctorsOnlyRepMtd(r.key, dateStr, 'billed'),
+      doctorsOnlyRepMtd(r.key, dateStr, 'booked'),
+      setMonthlySalesTarget(email, dateStr),
+    ])
+    return { ...doctorsOnlyRep(found, dateStr, goalsOf(r)), salesCur, bookedCur, salesTarget }
+  }))
 
   const team = reps.reduce((t, r) => ({
     salesCur: t.salesCur === null || r.salesCur === null ? null : t.salesCur + r.salesCur, salesTarget: t.salesTarget + r.salesTarget,
@@ -217,8 +227,11 @@ function buildWhatsappImageHtml(post, message) {
   // The new doctors' or practices' names, so the card says who was signed.
   const newDoctorNames = (r) => (r.newDoctorNames && r.newDoctorNames.length ? `
     <div style="margin-top:14px">${r.newDoctorNames.map((n) => `<div style="margin-top:4px;font:500 13px/1.35 'Manrope',sans-serif;color:#fff">${esc(n)}</div>`).join('')}</div>` : '')
-  // Every card spans the picture, one under another (user, 2026-12-15): a
-  // sales rep's card has sales on the left and new doctors on the right.
+  // Every card spans the picture, one under another, and has the same layout
+  // (user, 2026-12-15): monthly sales with booked and billed on the left, new
+  // doctors on the right. An unknown figure is a dash, never 0; a rep without
+  // a sales goal says so.
+  const count = (n) => (n === null || n === undefined ? '—' : String(n))
   const card = (r) => `
     <div style="${glass};border-radius:26px;padding:22px 22px 24px">
       <div style="font:600 17px 'Manrope',sans-serif;color:#fff;letter-spacing:.01em">${esc(r.firstName)}</div>
@@ -226,33 +239,14 @@ function buildWhatsappImageHtml(post, message) {
       <div style="margin-top:14px">${eyebrow('This month', .6)}</div>
       <div style="display:flex;gap:44px">
         <div style="flex:1">
-          ${metric('Monthly sales', money(r.salesCur), `of ${whole(r.salesTarget)}`, pctText(r.salesCur, r.salesTarget), pctOf(r.salesCur, r.salesTarget))}
+          ${metric('Monthly sales', money(r.salesCur), r.salesTarget ? `of ${whole(r.salesTarget)}` : 'no goal set', r.salesTarget ? pctText(r.salesCur, r.salesTarget) : '&nbsp;', pctOf(r.salesCur, r.salesTarget))}
           ${bookedBilled(r)}
         </div>
         <div style="flex:1">
-          ${metric('New doctors', String(r.docsCur), `of ${r.docsTarget}`, `${pctOf(r.docsCur, r.docsTarget)}%`, pctOf(r.docsCur, r.docsTarget))}
+          ${metric('New doctors', count(r.docsCur), `of ${r.docsTarget}`, pctText(r.docsCur, r.docsTarget), pctOf(r.docsCur, r.docsTarget))}
           ${newDoctorNames(r)}
         </div>
       </div>
-    </div>`
-  // Doctors-only reps (Frederick, and Yoel since 2026-12-15): full-width cards
-  // under the sales cards: new doctors this month on the left and this week on
-  // the right, each with its own bar.
-  const count = (n) => (n === null || n === undefined ? '—' : String(n))
-  const doctorsCard = (r) => `
-    <div style="${glass};border-radius:26px;padding:22px 22px 24px">
-      <div style="font:600 17px 'Manrope',sans-serif;color:#fff;letter-spacing:.01em">${esc(r.firstName)}</div>
-      <div style="margin-top:10px;height:1px;background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0))"></div>
-      <div style="margin-top:14px">${eyebrow('New doctors', .6)}</div>
-      <div style="display:flex;gap:44px">
-        <div style="flex:1">
-          ${metric('This month', count(r.monthCur), `of ${r.monthTarget}`, pctText(r.monthCur, r.monthTarget), pctOf(r.monthCur, r.monthTarget))}
-        </div>
-        <div style="flex:1">
-          ${metric('This week', count(r.weekCur), `of ${r.weekTarget}`, pctText(r.weekCur, r.weekTarget), pctOf(r.weekCur, r.weekTarget))}
-        </div>
-      </div>
-      ${newDoctorNames(r)}
     </div>`
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -265,7 +259,7 @@ function buildWhatsappImageHtml(post, message) {
     <div style="font:500 10px 'Manrope',sans-serif;letter-spacing:.26em;text-transform:uppercase;color:rgba(255,255,255,.75)">AIM Dental Laboratory</div>
     <div style="margin-top:8px;font:300 32px/1.1 'Manrope',sans-serif;color:#fff;letter-spacing:-.02em">Sales Team Progress</div>
     <div style="margin-top:6px;font:400 12px 'Manrope',sans-serif;color:rgba(255,255,255,.8)">${dateLabel}</div>
-    ${[...post.reps.map(card), ...(post.doctorReps || []).map(doctorsCard)].map((c, i) => `<div style="margin-top:${i === 0 ? 18 : 14}px">${c}</div>`).join('')}
+    ${[...post.reps.map(card), ...(post.doctorReps || []).map((r) => card({ ...r, docsCur: r.monthCur, docsTarget: r.monthTarget }))].map((c, i) => `<div style="margin-top:${i === 0 ? 18 : 14}px">${c}</div>`).join('')}
     <div style="${glass};margin-top:16px;border-radius:22px;padding:15px 24px;text-align:center;font:400 14px/1.45 'Manrope',sans-serif;color:#fff;letter-spacing:.005em">${esc(message)}</div>
   </div>
 </div></body></html>`
