@@ -217,14 +217,14 @@ function buildWhatsappImageHtml(post, message) {
   // The new doctors' or practices' names, so the card says who was signed.
   const newDoctorNames = (r) => (r.newDoctorNames && r.newDoctorNames.length ? `
     <div style="margin-top:14px">${r.newDoctorNames.map((n) => `<div style="margin-top:4px;font:500 13px/1.35 'Manrope',sans-serif;color:#fff">${esc(n)}</div>`).join('')}</div>` : '')
-  // A lone sales rep's card spans the picture, sales on the left and new
-  // doctors on the right; two or more sit side by side with one column each.
-  const card = (r, i, all) => `
-    <div style="${glass};flex:1;border-radius:26px;padding:22px 22px 24px">
+  // Every card spans the picture, one under another (user, 2026-12-15): a
+  // sales rep's card has sales on the left and new doctors on the right.
+  const card = (r) => `
+    <div style="${glass};border-radius:26px;padding:22px 22px 24px">
       <div style="font:600 17px 'Manrope',sans-serif;color:#fff;letter-spacing:.01em">${esc(r.firstName)}</div>
       <div style="margin-top:10px;height:1px;background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0))"></div>
       <div style="margin-top:14px">${eyebrow('This month', .6)}</div>
-      <div style="${all.length === 1 ? 'display:flex;gap:44px' : ''}">
+      <div style="display:flex;gap:44px">
         <div style="flex:1">
           ${metric('Monthly sales', money(r.salesCur), `of ${whole(r.salesTarget)}`, pctText(r.salesCur, r.salesTarget), pctOf(r.salesCur, r.salesTarget))}
           ${bookedBilled(r)}
@@ -235,22 +235,23 @@ function buildWhatsappImageHtml(post, message) {
         </div>
       </div>
     </div>`
-  // Doctors-only reps (Frederick, and Yoel since 2026-12-15): equal cards side
-  // by side under the sales cards: this month's new doctors with the same
-  // full-width bar, then this week's in a row styled like Booked/Billed.
+  // Doctors-only reps (Frederick, and Yoel since 2026-12-15): full-width cards
+  // under the sales cards: new doctors this month on the left and this week on
+  // the right, each with its own bar.
   const count = (n) => (n === null || n === undefined ? '—' : String(n))
-  const weekRow = (r) => `
-    <div style="margin-top:18px;padding-top:14px;border-top:1px solid rgba(255,255,255,.2);display:flex;gap:12px">
-      <div style="flex:1">${eyebrow('This week')}<div style="margin-top:5px;font:400 19px/1 'Manrope',sans-serif;color:#fff;letter-spacing:-.01em;font-variant-numeric:tabular-nums">${count(r.weekCur)}<span style="font:400 12px 'Manrope',sans-serif;color:rgba(255,255,255,.72);letter-spacing:0"> of ${r.weekTarget}</span></div></div>
-      <div style="flex:1">${eyebrow('Week goal')}<div style="margin-top:5px;font:400 19px/1 'Manrope',sans-serif;color:#fff;letter-spacing:-.01em;font-variant-numeric:tabular-nums">${pctText(r.weekCur, r.weekTarget)}</div></div>
-    </div>`
   const doctorsCard = (r) => `
-    <div style="${glass};flex:1;border-radius:26px;padding:22px 22px 24px">
+    <div style="${glass};border-radius:26px;padding:22px 22px 24px">
       <div style="font:600 17px 'Manrope',sans-serif;color:#fff;letter-spacing:.01em">${esc(r.firstName)}</div>
       <div style="margin-top:10px;height:1px;background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0))"></div>
-      <div style="margin-top:14px">${eyebrow('This month', .6)}</div>
-      ${metric('New doctors', count(r.monthCur), `of ${r.monthTarget}`, pctText(r.monthCur, r.monthTarget), pctOf(r.monthCur, r.monthTarget))}
-      ${weekRow(r)}
+      <div style="margin-top:14px">${eyebrow('New doctors', .6)}</div>
+      <div style="display:flex;gap:44px">
+        <div style="flex:1">
+          ${metric('This month', count(r.monthCur), `of ${r.monthTarget}`, pctText(r.monthCur, r.monthTarget), pctOf(r.monthCur, r.monthTarget))}
+        </div>
+        <div style="flex:1">
+          ${metric('This week', count(r.weekCur), `of ${r.weekTarget}`, pctText(r.weekCur, r.weekTarget), pctOf(r.weekCur, r.weekTarget))}
+        </div>
+      </div>
       ${newDoctorNames(r)}
     </div>`
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -264,7 +265,7 @@ function buildWhatsappImageHtml(post, message) {
     <div style="font:500 10px 'Manrope',sans-serif;letter-spacing:.26em;text-transform:uppercase;color:rgba(255,255,255,.75)">AIM Dental Laboratory</div>
     <div style="margin-top:8px;font:300 32px/1.1 'Manrope',sans-serif;color:#fff;letter-spacing:-.02em">Sales Team Progress</div>
     <div style="margin-top:6px;font:400 12px 'Manrope',sans-serif;color:rgba(255,255,255,.8)">${dateLabel}</div>
-    ${[post.reps.map(card), (post.doctorReps || []).map(doctorsCard)].filter((row) => row.length).map((row, i) => `<div style="display:flex;gap:16px;margin-top:${i === 0 ? 18 : 16}px;align-items:stretch">${row.join('')}</div>`).join('')}
+    ${[...post.reps.map(card), ...(post.doctorReps || []).map(doctorsCard)].map((c, i) => `<div style="margin-top:${i === 0 ? 18 : 14}px">${c}</div>`).join('')}
     <div style="${glass};margin-top:16px;border-radius:22px;padding:15px 24px;text-align:center;font:400 14px/1.45 'Manrope',sans-serif;color:#fff;letter-spacing:.005em">${esc(message)}</div>
   </div>
 </div></body></html>`

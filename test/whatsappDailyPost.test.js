@@ -221,8 +221,8 @@ test('Frederick: unknown counts stay unknown (a dash), never 0', () => {
   const html = buildWhatsappImageHtml({ dateStr: '2026-12-03', reps: [], doctorReps: [none] }, 'msg')
   const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
   assert.match(text, /Frederick/)
-  assert.match(text, /New doctors — — of 8/)
-  assert.match(text, /This week — of 2 Week goal —/)
+  assert.match(text, /This month — — of 8/)
+  assert.match(text, /This week — — of 2/)
   assert.doesNotMatch(html, /NaN|undefined|null/)
 })
 
@@ -233,7 +233,7 @@ test('Frederick: his card shows on the image next to William\'s, and he is not i
     assert.deepEqual(post.doctorReps.map((r) => r.firstName), ['Frederick', 'Yoel'])
     assert.ok(post.reps.every((r) => r.firstName !== 'Frederick'))
     const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
-    assert.match(text, /Frederick This month New doctors 13% 1 of 8 This week 1 of 2 Week goal 50% Smile Dental/)
+    assert.match(text, /Frederick New doctors This month 13% 1 of 8 This week 50% 1 of 2 Smile Dental/)
     assert.ok(text.indexOf('William') < text.indexOf('Frederick'))
   } finally {
     fredStub = async () => null
@@ -257,10 +257,22 @@ test('Yoel: his card follows Frederick\'s, with the same goals and his own new d
     const post = await buildWhatsappDailyPost('2026-12-07', 8)
     assert.ok(post.reps.every((r) => r.firstName !== 'Yoel'))
     const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
-    assert.match(text, /Yoel This month New doctors 25% 2 of 8 This week 1 of 2 Week goal 50% Dr\. Ira Biderman Dr\. Shahabuddin/)
+    assert.match(text, /Yoel New doctors This month 25% 2 of 8 This week 50% 1 of 2 Dr\. Ira Biderman Dr\. Shahabuddin/)
     assert.ok(text.indexOf('Frederick') < text.indexOf('Yoel'))
     assert.match(post.caption, /Congratulations, Yoel, on bringing in Dr\. Shahabuddin!/)
   } finally {
     yoelStub = async () => null
   }
+})
+
+test('every card is full width, one under another (user, 2026-12-15)', () => {
+  const doctor = (firstName) => ({ firstName, monthCur: 1, monthTarget: 8, weekCur: 1, weekTarget: 2, newDoctorNames: [] })
+  const html = buildWhatsappImageHtml({
+    dateStr: '2026-12-14',
+    reps: [{ firstName: 'William', salesCur: 1, bookedCur: 1, salesTarget: 10, docsCur: 1, docsTarget: 8, newDoctorNames: [] }],
+    doctorReps: [doctor('Frederick'), doctor('Yoel')],
+  }, 'msg')
+  const cards = html.match(/<div style="margin-top:1[48]px">\s*<div style="[^"]*border-radius:26px[^"]*">/g) || []
+  assert.equal(cards.length, 3, 'each card sits in its own row')
+  assert.ok(cards.every((c) => !/flex/.test(c)))
 })
