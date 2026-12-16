@@ -218,6 +218,12 @@ function ownerSetUpList() {
     sh.getRange(start, 7, fresh.length, 1).setDataValidation(list(['Yes', 'No']));
     sh.getRange(start, 9, fresh.length, 1).setDataValidation(list(OWNER_NEXT));
   }
+  // Long replies are cut off in the cell (click it to read them), so the list
+  // stays readable.
+  sh.getRange(OWNER_SUMMARY_ROW, 6, OWNERS.length, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+  if (sh.getLastRow() > OWNER_HEAD_ROW) sh.getRange(OWNER_HEAD_ROW + 1, 10, sh.getLastRow() - OWNER_HEAD_ROW, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+  sh.setRowHeightsForced(OWNER_SUMMARY_ROW, OWNERS.length, 21);
+  if (sh.getLastRow() > OWNER_HEAD_ROW) sh.setRowHeightsForced(OWNER_HEAD_ROW + 1, sh.getLastRow() - OWNER_HEAD_ROW, 21);
   SpreadsheetApp.flush();
   var orphan = ownerReadList_(sh).filter(function (c) { return !c.owner; }).map(function (c) { return c.name; });
   if (orphan.length) Logger.log('No owner, so nobody is asked about: ' + orphan.join(', '));
