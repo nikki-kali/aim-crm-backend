@@ -15,6 +15,7 @@ const { checkEvidentEmails, buildMissingEmailsAlert } = require('../services/evi
 const { fetchEviSmartHeaders } = require('../services/evidentReport/gmailFetch')
 const { sendEmail } = require('../services/email')
 const { APPROVER_EMAIL } = require('../services/reportApproval')
+const { sendContactOwnerEmail } = require('../services/contactOwnerEmail')
 
 const router = express.Router()
 
@@ -115,6 +116,24 @@ router.post('/n8n-error', async (req, res) => {
   }
 })
 
+// The GNYDM sheet's daily email to one contact owner. It has its own secret
+// (CONTACT_OWNER_EMAIL_SECRET) because people who can edit the sheet can read
+// it, and CRON_SECRET starts every job. Must be registered before '/:job'.
+const contactOwnerDeps = { send: sendContactOwnerEmail }
+router.post('/contact-owner-email', async (req, res) => {
+  const secret = process.env.CONTACT_OWNER_EMAIL_SECRET
+  if (!secret) return res.status(503).json({ error: 'contact owner emails are not configured' })
+  if (!isAuthorized(req.get('x-owner-secret'), secret)) return res.status(401).json({ error: 'unauthorized' })
+  const { owner, subject, html, preview } = req.body || {}
+  try {
+    return res.json({ outcome: await contactOwnerDeps.send({ owner, subject, html, preview: preview === true }) })
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message })
+    console.error('[cron-trigger] contact owner email failed:', err)
+    return res.status(502).json({ error: 'the email could not be sent' })
+  }
+})
+
 // POST only, secret in a header: a GET reachable from a link could be
 // triggered by an email scanner (see the approval-link GET safety rule).
 router.post('/:job', (req, res) => {
@@ -140,3 +159,4 @@ module.exports.JOBS = JOBS
 module.exports.emailCheckDeps = emailCheckDeps
 module.exports.buildN8nErrorEmail = buildN8nErrorEmail
 module.exports.n8nErrorDeps = n8nErrorDeps
+module.exports.contactOwnerDeps = contactOwnerDeps
