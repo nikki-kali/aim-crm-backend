@@ -3,7 +3,6 @@ const {
   DAILY_REPORT_REP_EMAILS,
   computeMonthlySalesGoal,
   computeMonthlyDoctorsGoal,
-  businessDaysLeftInMonth,
   lastBusinessDayEasternDateString,
   eviSmartNewDoctorsForRep,
   evidentMtdForRep,
@@ -45,19 +44,6 @@ function pickDailyMessage(dayOfMonth) {
   return PUSH_QUOTES[dayOfMonth % PUSH_QUOTES.length]
 }
 
-const previousWeekday = (iso) => {
-  const d = new Date(`${iso}T00:00:00Z`)
-  do d.setUTCDate(d.getUTCDate() - 1); while (d.getUTCDay() === 0 || d.getUTCDay() === 6)
-  return d.toISOString().slice(0, 10)
-}
-
-// Doctors whose first booking falls after the previous weekday's post, up to
-// the report day (so a weekend first booking is congratulated on Monday).
-function newDoctorsSinceLastPost(list, dateStr) {
-  const after = previousWeekday(dateStr)
-  return (list || []).filter((d) => d.firstCaseIso > after && d.firstCaseIso <= dateStr)
-}
-
 // Frederick Zareh, sales rep since 2026-11-23, and Yoel Klein (user,
 // 2026-12-15): their goal is new doctors only, 2 a week and 8 a month (user
 // request, 2026-12-03). Since 2026-12-15 (user) their cards are set up like
@@ -68,6 +54,13 @@ function newDoctorsSinceLastPost(list, dateStr) {
 const goalsOf = ({ firstName, weekTarget, monthTarget }) => ({ firstName, weekTarget, monthTarget })
 const FREDERICK_GOALS = goalsOf(DOCTORS_ONLY_REPS['frederick@aimdentallab.com'])
 
+// Reps left off the picture and the caption:
+// - Frederick, for now (user, 2026-12-16), until his accounts are under his
+//   name in Evident. Remove his email here to bring the card back.
+// - Yoel, from now on (user, 2026-12-16): no Yoel numbers on any WhatsApp post.
+// Their Daily Sales Reports and the leadership dashboard are not affected.
+const HIDDEN_FROM_POST = ['frederick@aimdentallab.com', 'yoel@khdentallab.com']
+
 // found = { current, previous } (this and last month's new doctors) or null.
 // A count that can't be known is null, shown as a dash, never 0.
 function doctorsOnlyRep(found, dateStr, goals = FREDERICK_GOALS) {
@@ -77,61 +70,17 @@ function doctorsOnlyRep(found, dateStr, goals = FREDERICK_GOALS) {
     monthCur: c.month,
     weekCur: c.week,
     newDoctorNames: c.names,
-    signedSinceLastPost: newDoctorsSinceLastPost(c.all, dateStr).map((d) => d.name),
   }
 }
 
-// Weekdays in dateStr's month up to and including dateStr.
-function businessDaysElapsed(dateStr) {
-  let count = 0
-  const cur = new Date(`${dateStr.slice(0, 7)}-01T00:00:00Z`)
-  for (const end = new Date(`${dateStr}T00:00:00Z`); cur <= end; cur.setUTCDate(cur.getUTCDate() + 1)) {
-    if (cur.getUTCDay() !== 0 && cur.getUTCDay() !== 6) count += 1
-  }
-  return count
-}
-
-// On track = month-to-date billed is at least 90% of where an even pace
-// across the month's weekdays would put it by the report day.
-const PACE_TOLERANCE = 0.9
-function isOnPace(rep, dateStr) {
-  if (rep.salesCur === null || rep.salesCur === undefined || !(rep.salesTarget > 0)) return false
-  const elapsed = businessDaysElapsed(dateStr)
-  const share = elapsed / (elapsed + businessDaysLeftInMonth(dateStr))
-  return rep.salesCur / rep.salesTarget >= PACE_TOLERANCE * share
-}
-
-const joinNames = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`)
-
-// The caption carries no figures (user request, 2026-11-03: the picture
-// already shows them). A good-morning line, congratulations for doctors
-// signed since the last post, "good work" for a rep on pace for the monthly
-// sales goal, and one neutral team-wide nudge when anyone is behind pace.
-// The nudge never names a rep, so no one is singled out negatively.
-// Doctors-only reps (Frederick, Yoel) get the same congratulations, and "great
-// work" once this week's new-doctor goal is met; they never count toward the
-// sales nudge.
-function buildCaption({ reps, doctorReps = [], dateStr, monthName }) {
-  const lines = ['*Good morning, team!*', '']
-  for (const r of [...reps, ...doctorReps]) {
-    if (r.signedSinceLastPost && r.signedSinceLastPost.length) lines.push(`Congratulations, ${r.firstName}, on bringing in ${joinNames(r.signedSinceLastPost)}!`)
-  }
-  const onPace = reps.filter((r) => isOnPace(r, dateStr))
-  for (const r of onPace) lines.push(`Great work, ${r.firstName}: you're on track for your ${monthName} sales goal. Keep it going!`)
-  for (const r of doctorReps) {
-    if (r.weekCur !== null && r.weekCur !== undefined && r.weekCur >= r.weekTarget) lines.push(`Great work, ${r.firstName}: you've reached this week's new doctor goal. Keep it going!`)
-  }
-  if (onPace.length < reps.length) {
-    lines.push("Some of our numbers are moving slower than we'd like. Let's use today to follow up with our doctors and get more cases booked.")
-  } else {
-    lines.push("Let's keep the momentum going today!")
-  }
-  return lines.join('\n')
-}
+// The caption is only a greeting and this line, every day (user, 2026-12-16):
+// no figures (the picture shows them), no congratulations, nudges or follow-up
+// reminders.
+const CAPTION = "*Good morning, team!*\n\nHere's where our sales stand so far this month."
 
 // The daily team post for the reps' WhatsApp group (Elizabeth relaying Ben,
 // 2026-09-26): one picture with the team's combined progress plus each rep,
-// and a short caption with a little motivation. Pure text and a picture URL,
+// and a short fixed caption (CAPTION). Pure text and a picture URL,
 // so it can be delivered by any channel. Every number is the same real
 // month-to-date figure the reps' own Daily Sales Report shows (same
 // computeMonthlySalesGoal / computeMonthlyDoctorsGoal). The tone is always
@@ -163,11 +112,10 @@ async function buildWhatsappDailyPost(dateStr = lastBusinessDayEasternDateString
       salesCur: salesBilled, bookedCur: salesBooked, salesTarget: Number(sales.target),
       docsCur: Number(doctors.current_value), docsTarget: Number(doctors.target),
       newDoctorNames: (newDoctors || []).map((d) => d.name),
-      signedSinceLastPost: newDoctorsSinceLastPost(newDoctors, dateStr).map((d) => d.name),
     })
   }
   if (reps.length === 0) return null
-  const doctorReps = await Promise.all(Object.entries(DOCTORS_ONLY_REPS).map(async ([email, r]) => {
+  const doctorReps = await Promise.all(Object.entries(DOCTORS_ONLY_REPS).filter(([email]) => !HIDDEN_FROM_POST.includes(email)).map(async ([email, r]) => {
     const [found, salesCur, bookedCur, salesTarget] = await Promise.all([
       doctorsOnlyNewDoctors(dateStr, r.newDoctorsKey),
       doctorsOnlyRepMtd(r.key, dateStr, 'billed'),
@@ -184,7 +132,6 @@ async function buildWhatsappDailyPost(dateStr = lastBusinessDayEasternDateString
   }), { salesCur: 0, bookedCur: 0, salesTarget: 0, docsCur: 0, docsTarget: 0 })
 
   const monthName = new Date(`${dateStr}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })
-  const caption = buildCaption({ reps, doctorReps, dateStr, monthName })
 
   const rowFor = (label, salesCur, salesTarget, docsCur, docsTarget) => ({
     label, salesPct: pctOf(salesCur, salesTarget), doctorsPct: pctOf(docsCur, docsTarget),
@@ -194,7 +141,7 @@ async function buildWhatsappDailyPost(dateStr = lastBusinessDayEasternDateString
     ...reps.map((r) => rowFor(r.firstName, r.salesCur, r.salesTarget, r.docsCur, r.docsTarget)),
   ], `${monthName} progress toward goals`)
 
-  return { caption, chartUrl, team, reps, doctorReps, dateStr }
+  return { caption: CAPTION, chartUrl, team, reps, doctorReps, dateStr }
 }
 
 const esc = (str) => String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -265,4 +212,4 @@ function buildWhatsappImageHtml(post, message) {
 </div></body></html>`
 }
 
-module.exports = { buildWhatsappDailyPost, buildWhatsappImageHtml, pickDailyMessage, buildCaption, isOnPace, newDoctorsSinceLastPost, doctorsOnlyRep, FREDERICK_GOALS }
+module.exports = { buildWhatsappDailyPost, buildWhatsappImageHtml, pickDailyMessage, CAPTION, doctorsOnlyRep, FREDERICK_GOALS, HIDDEN_FROM_POST }
