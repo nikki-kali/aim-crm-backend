@@ -11,6 +11,9 @@ const REP = { id: 'rep-1', email: 'williama@aimdentallab.com', name: 'William Al
 const OTHER_REP = { id: 'rep-2', email: 'yoel@khdentallab.com', name: 'Yoel', role: 'sales_rep' }
 const ADMIN = { id: 'admin-1', email: 'media@aimdentallab.com', name: 'Media', role: 'admin' }
 const STAFF = { id: 'staff-1', email: 'melai.rom@gmail.com', name: 'Melanie', role: 'staff' }
+// Usher shares Yoel's leads (utils/roles.js SHARES_LEADS_OF, real user ids).
+const YOEL = { id: 'c8bcf9be-2ebf-4d32-8233-2fb990a912b1', email: 'yoel@khdentallab.com', name: 'Yoel Klein', role: 'sales_rep' }
+const USHER = { id: '3890f34f-d75b-46bc-9c58-e4a1ba7b1a8d', email: 'ushyklein8@gmail.com', name: 'Usher Klein', role: 'sales_rep' }
 const token = (u) => jwt.sign(u, process.env.JWT_SECRET)
 
 // ── in-memory state ─────────────────────────────────────────────────────────
@@ -75,7 +78,7 @@ async function fakeQuery(sql, params = [], who = 'pool') {
     return { rows: state.leads.filter((l) => l.assigned_to === params[0]).map((l) => ({ ...l })) }
   }
   if (/FROM users WHERE id = \$1/i.test(sql)) {
-    const u = [REP, OTHER_REP].find((x) => x.id === params[0])
+    const u = [REP, OTHER_REP, YOEL].find((x) => x.id === params[0])
     return { rows: u ? [{ id: u.id, name: u.name, email: u.email }] : [] }
   }
   return { rows: [] }
@@ -449,5 +452,33 @@ test('GET /leads/:id: own lead with display status; another rep\'s is 404', asyn
     assert.equal(r.status, 200)
     assert.equal(r.body.display_status, 'Won – waiting for first case')
     assert.equal((await call('GET', '/leads/l2', REP)).status, 404)
+  })
+})
+
+test('Usher works from Yoel\'s leads: sees them, adds to them, changes are signed by Usher', async () => {
+  reset()
+  state.assignResult = { code: 'KH3103', reason: 'assigned' }
+  state.leads.push(
+    { id: 'y1', doctor_name: 'Dr. Yoel Lead', assigned_to: YOEL.id, status: 'Lead', evident_customer_code: 'KH3102' },
+    { id: 'w1', doctor_name: 'Dr. William Lead', assigned_to: 'rep-1', status: 'Lead', evident_customer_code: 'A3105' },
+  )
+  await withServer(async (call) => {
+    const list = await call('GET', '/leads', USHER)
+    assert.equal(list.status, 200)
+    assert.deepEqual(list.body.map((l) => l.id), ['y1'])
+
+    const added = await call('POST', '/leads', USHER, { ...NEW_LEAD, brand: 'Kings Highway' })
+    assert.equal(added.status, 201)
+    assert.equal(added.body.evident_customer_code, 'KH3103')
+    assert.equal(state.leads[2].assigned_to, YOEL.id)
+    assert.equal(state.emails[0].subject, 'New lead for Evident: KH3103 Dr. Test (Usher Klein for Yoel Klein)')
+
+    assert.equal((await call('PUT', '/leads/y1/status', USHER, { status: 'Contacted' })).status, 200)
+    assert.equal(state.activities.at(-1).created_by, USHER.id)
+    assert.equal((await call('PUT', '/leads/w1/status', USHER, { status: 'Contacted' })).status, 404)
+
+    // Yoel himself is unchanged and sees the lead Usher added.
+    const yoel = await call('GET', '/leads', YOEL)
+    assert.deepEqual(yoel.body.map((l) => l.id).sort(), ['lead-3', 'y1'])
   })
 })

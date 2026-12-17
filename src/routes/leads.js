@@ -5,7 +5,7 @@ const requireAdmin = require('../middleware/requireAdmin')
 const { scoreFromLead } = require('../services/scoring')
 const { advancePickupStage } = require('../services/pickupStatus')
 const { convertLeadToClient } = require('../services/leadConversion')
-const { isScopedRole } = require('../utils/roles')
+const { isScopedRole, leadOwnerId } = require('../utils/roles')
 
 const router = express.Router()
 
@@ -15,7 +15,7 @@ router.post('/import', auth, async (req, res, next) => {
     const { rows, filename, assigned_to } = req.body
     if (!Array.isArray(rows) || rows.length === 0) return res.status(400).json({ error: 'No rows provided' })
 
-    const assignedTo = isScopedRole(req.user.role) ? req.user.id : (assigned_to || req.user.id)
+    const assignedTo = isScopedRole(req.user.role) ? leadOwnerId(req.user) : (assigned_to || req.user.id)
 
     const { rows: existing } = await db.query(`SELECT email FROM leads WHERE email IS NOT NULL AND email != ''`)
     const existingEmails = new Set(existing.map(r => r.email.toLowerCase().trim()))
@@ -85,7 +85,7 @@ router.get('/', auth, async (req, res, next) => {
     // ?view=mine|all|unassigned; default: staff→mine, admin→all
     const view = req.query.view || (isScopedRole(req.user.role) ? 'mine' : 'all')
     if (view === 'mine') {
-      params.push(req.user.id)
+      params.push(leadOwnerId(req.user))
       query += ` AND l.assigned_to = $${params.length}`
     } else if (view === 'unassigned') {
       query += ` AND l.assigned_to IS NULL`
@@ -141,7 +141,7 @@ router.post('/', auth, async (req, res, next) => {
     const estimatedValue = Number(data.estimated_value) || 0
     const aiScore = scoreFromLead({ ...data, estimated_value: estimatedValue })
     const now = new Date().toISOString()
-    const assignedTo = isScopedRole(req.user.role) ? req.user.id : (data.assigned_to || req.user.id)
+    const assignedTo = isScopedRole(req.user.role) ? leadOwnerId(req.user) : (data.assigned_to || req.user.id)
     const { rows } = await db.query(
       `INSERT INTO leads (doctor_name, clinic_name, brand, case_interest, phone, email,
        lead_source, referral_source, estimated_value, status, intent_level, notes,
@@ -185,7 +185,7 @@ router.put('/:id', auth, async (req, res, next) => {
     let where = `WHERE id=$${params.length}`
 
     if (isScopedRole(req.user.role)) {
-      params.push(req.user.id)
+      params.push(leadOwnerId(req.user))
       where += ` AND assigned_to=$${params.length}`
     }
 
@@ -222,7 +222,7 @@ router.put('/:id', auth, async (req, res, next) => {
 router.get('/:id/activities', auth, async (req, res, next) => {
   try {
     const ownerClause = isScopedRole(req.user.role) ? 'AND assigned_to=$2' : ''
-    const ownerParams = isScopedRole(req.user.role) ? [req.params.id, req.user.id] : [req.params.id]
+    const ownerParams = isScopedRole(req.user.role) ? [req.params.id, leadOwnerId(req.user)] : [req.params.id]
     const { rows: leadCheck } = await db.query(`SELECT id FROM leads WHERE id=$1 ${ownerClause}`, ownerParams)
     if (!leadCheck[0]) return res.status(404).json({ error: 'Lead not found' })
 
@@ -246,7 +246,7 @@ router.post('/:id/notes', auth, async (req, res, next) => {
     if (!text) return res.status(400).json({ error: 'Note text is required' })
 
     const ownerClause = isScopedRole(req.user.role) ? 'AND assigned_to=$2' : ''
-    const ownerParams = isScopedRole(req.user.role) ? [req.params.id, req.user.id] : [req.params.id]
+    const ownerParams = isScopedRole(req.user.role) ? [req.params.id, leadOwnerId(req.user)] : [req.params.id]
     const { rows: leadCheck } = await db.query(`SELECT id FROM leads WHERE id=$1 ${ownerClause}`, ownerParams)
     if (!leadCheck[0]) return res.status(404).json({ error: 'Lead not found' })
 
@@ -313,7 +313,7 @@ router.delete('/:id/pickup', auth, async (req, res, next) => {
 router.post('/:id/contacted', auth, async (req, res, next) => {
   try {
     const ownerClause = isScopedRole(req.user.role) ? 'AND assigned_to=$2' : ''
-    const params = isScopedRole(req.user.role) ? [req.params.id, req.user.id] : [req.params.id]
+    const params = isScopedRole(req.user.role) ? [req.params.id, leadOwnerId(req.user)] : [req.params.id]
     const { rows } = await db.query(
       `UPDATE leads SET last_contacted_at=NOW(), updated_at=NOW() WHERE id=$1 ${ownerClause} RETURNING *`,
       params
@@ -332,7 +332,7 @@ router.post('/:id/contacted', auth, async (req, res, next) => {
 router.post('/:id/archive', auth, async (req, res, next) => {
   try {
     const ownerClause = isScopedRole(req.user.role) ? 'AND assigned_to=$2' : ''
-    const params = isScopedRole(req.user.role) ? [req.params.id, req.user.id] : [req.params.id]
+    const params = isScopedRole(req.user.role) ? [req.params.id, leadOwnerId(req.user)] : [req.params.id]
     const { rows } = await db.query(
       `UPDATE leads SET is_archived=true, updated_at=NOW() WHERE id=$1 ${ownerClause} RETURNING *`,
       params
@@ -351,7 +351,7 @@ router.post('/:id/archive', auth, async (req, res, next) => {
 router.post('/:id/unarchive', auth, async (req, res, next) => {
   try {
     const ownerClause = isScopedRole(req.user.role) ? 'AND assigned_to=$2' : ''
-    const params = isScopedRole(req.user.role) ? [req.params.id, req.user.id] : [req.params.id]
+    const params = isScopedRole(req.user.role) ? [req.params.id, leadOwnerId(req.user)] : [req.params.id]
     const { rows } = await db.query(
       `UPDATE leads SET is_archived=false, updated_at=NOW() WHERE id=$1 ${ownerClause} RETURNING *`,
       params
@@ -378,7 +378,7 @@ router.post('/:id/convert', auth, async (req, res, next) => {
 // regular staff use yet — either path can trigger this stage.
 router.post('/:id/dispatch', auth, async (req, res, next) => {
   try {
-    const requireAssignedTo = isScopedRole(req.user.role) ? req.user.id : null
+    const requireAssignedTo = isScopedRole(req.user.role) ? leadOwnerId(req.user) : null
     const result = await advancePickupStage(req.params.id, 'dispatched', { requireAssignedTo, actorId: req.user.id })
     if (result.notFound) return res.status(404).json({ error: 'Pickup lead not found' })
     res.json(result.lead)
@@ -389,7 +389,7 @@ router.post('/:id/dispatch', auth, async (req, res, next) => {
 // received at the lab and emails the requester (stage 3 of 3).
 router.post('/:id/receive', auth, async (req, res, next) => {
   try {
-    const requireAssignedTo = isScopedRole(req.user.role) ? req.user.id : null
+    const requireAssignedTo = isScopedRole(req.user.role) ? leadOwnerId(req.user) : null
     const result = await advancePickupStage(req.params.id, 'received', { requireAssignedTo, actorId: req.user.id })
     if (result.notFound) return res.status(404).json({ error: 'Pickup lead not found' })
     res.json(result.lead)

@@ -43,9 +43,13 @@ async function repUserFor(req) {
   return rows[0] || null
 }
 
+// For a rep working from another rep's leads, says who actually did it:
+// "Usher Klein for Yoel Klein".
 async function repNameFor(req) {
   const rep = await repUserFor(req)
-  return rep ? rep.name : 'Unknown rep'
+  const name = rep ? rep.name : 'Unknown rep'
+  if (req.user.role === 'sales_rep' && req.user.id !== req.repId) return `${req.user.name} for ${name}`
+  return name
 }
 
 const clean = (v) => (typeof v === 'string' ? v.trim() : '')
