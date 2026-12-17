@@ -24,6 +24,8 @@ const SALESPERSON_TO_REP_EMAIL = {
   // Yoel Klein (user, 2026-12-08): his doctors are the ones Evident lists
   // with him as the salesperson.
   yoel: 'yoel@khdentallab.com',
+  // Frederick Zareh: first case under this salesperson on 2026-12-16 (A5101).
+  fred: 'frederick@aimdentallab.com',
 }
 
 // Resolves an Evident "Salesperson" cell to a real users.id, or null for

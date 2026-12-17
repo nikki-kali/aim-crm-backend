@@ -186,17 +186,21 @@ test('Frederick: unknown counts stay unknown (a dash), never 0', () => {
   assert.doesNotMatch(html, /NaN|undefined|null/)
 })
 
-test('Frederick and Yoel are left off the picture and the caption (user, 2026-12-16)', async () => {
-  fredStub = async () => ({ current: [doc('Smile Dental', '2026-12-03')], previous: [], source: 'report' })
+test('Yoel is left off the picture (user, 2026-12-16); Frederick is back on it (user, 2026-12-17)', async () => {
+  assert.deepEqual(HIDDEN_FROM_POST, ['yoel@khdentallab.com'])
+  fredStub = async () => ({ current: [doc('Dr. Kevin Grant', '2026-12-03')], previous: [], source: 'ownYtd' })
   yoelStub = async () => ({ current: [doc('Dr. Ira Biderman', '2026-12-03')], previous: [], source: 'crm' })
-  repMtdStub = async () => { throw new Error('a hidden rep\'s sales must not be looked up') }
+  repMtdStub = async (key, dateStr, kind) => {
+    if (key === 'yoel') throw new Error('a hidden rep\'s sales must not be looked up')
+    return kind === 'booked' ? 90 : 0
+  }
   try {
     const post = await buildWhatsappDailyPost('2026-12-03', 3)
-    assert.deepEqual(post.doctorReps, [])
-    assert.ok(post.reps.some((r) => r.firstName === 'William'))
-    const hiddenText = /Frederick|Yoel|Smile Dental|Biderman/
-    assert.doesNotMatch(buildWhatsappImageHtml(post, 'msg'), hiddenText)
-    assert.doesNotMatch(post.caption, hiddenText)
+    assert.deepEqual(post.doctorReps.map((r) => r.firstName), ['Frederick'])
+    const text = buildWhatsappImageHtml(post, 'msg').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ')
+    assert.match(text, /Frederick .*Booked \$90 Billed \$0 New doctors 13% 1 of 8 Dr\. Kevin Grant/)
+    assert.doesNotMatch(text, /Yoel|Biderman/)
+    assert.doesNotMatch(post.caption, /Frederick|Grant|Yoel|Biderman/)
   } finally {
     fredStub = async () => null
     yoelStub = async () => null
@@ -204,7 +208,7 @@ test('Frederick and Yoel are left off the picture and the caption (user, 2026-12
   }
 })
 
-test('Frederick: once no longer hidden, his card shows below William\'s, and he is not in the sales team totals', async () => {
+test('Frederick: his card shows below William\'s, and he is not in the sales team totals', async () => {
   const hidden = HIDDEN_FROM_POST.splice(0)
   fredStub = async () => ({ current: [doc('Smile Dental', '2026-12-02')], previous: [], source: 'report' })
   targetStub = async (email) => (email === 'frederick@aimdentallab.com' ? 15000 : null)

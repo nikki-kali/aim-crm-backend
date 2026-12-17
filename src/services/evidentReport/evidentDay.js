@@ -129,10 +129,12 @@ function parseNewDoctors(html, runDate) {
 // William's, when Evident sends one. Without it, "YTD Booked Cases - Nadine"
 // still settles a zero: that report has a column per salesperson with a
 // booking this year, so no Zareh column means no case booked under him yet,
-// so no new doctor (previous month too, unless it was last year). Anything
-// else is null (unknown, shown as a dash). { current, previous, source }.
+// so no new doctor (previous month too, unless it was last year). Once he has
+// bookings, his own "YTD Booked Cases - Frederick's Doctors" gives each
+// doctor's first case this year. Anything else is null (unknown, shown as a
+// dash). { current, previous, source }.
 function fredNewDoctorsFrom(day, runDate) {
-  return doctorsOnlyNewDoctorsFrom(day, runDate, { subject: /^New Doctors\s*-\s*(Fred|Zare)/i, ytdColumn: 'Zare' })
+  return doctorsOnlyNewDoctorsFrom(day, runDate, { subject: /^New Doctors\s*-\s*(Fred|Zare)/i, ytdColumn: 'Zare', ownYtd: /^YTD Booked Cases\s*-\s*Frederick/i })
 }
 
 // Yoel Klein's new doctors (user, 2026-12-08: a report like Frederick's, same
@@ -142,13 +144,47 @@ function yoelNewDoctorsFrom(day, runDate) {
   return doctorsOnlyNewDoctorsFrom(day, runDate, { subject: /^New Doctors\s*-\s*(Yoel|Klein)/i, ytdColumn: 'Klein' })
 }
 
-function doctorsOnlyNewDoctorsFrom(day, runDate, { subject, ytdColumn }) {
+// New doctors from a rep's own "YTD Booked Cases" email (one row per case):
+// a doctor counts in the month of their earliest arrival this year. null when
+// the email is missing, unreadable or has no cases, or in January for last
+// month (last year's cases are not in it).
+function newDoctorsFromOwnYtd(report, runDate) {
+  const table = report ? parseTable(report.html || '') : null
+  if (!table) return null
+  const nameCol = findCol(table.headers, 'Customer Name')
+  const firstCol = findCol(table.headers, 'First Arrival')
+  if (!nameCol || !firstCol) return null
+  const byDoctor = new Map()
+  for (const row of table.rows) {
+    const obj = rowToObj(table.headers, row)
+    const name = String(obj[nameCol] || '').trim()
+    const iso = isoFromCell(obj[firstCol])
+    if (!name || !iso || iso > runDate) continue
+    const d = byDoctor.get(name) || { code: '', name: doctorDisplayName(name), firstCase: iso, firstCaseIso: iso, cases: 0 }
+    if (iso < d.firstCaseIso) { d.firstCase = iso; d.firstCaseIso = iso }
+    d.cases += 1
+    byDoctor.set(name, d)
+  }
+  if (byDoctor.size === 0) return null
+  const all = [...byDoctor.values()]
+  const before = new Date(`${runDate.slice(0, 7)}-01T00:00:00Z`)
+  before.setUTCMonth(before.getUTCMonth() - 1)
+  const inMonth = (ym) => all.filter((d) => d.firstCaseIso.startsWith(ym))
+  return {
+    current: inMonth(runDate.slice(0, 7)),
+    previous: runDate.slice(5, 7) === '01' ? null : inMonth(before.toISOString().slice(0, 7)),
+    source: 'ownYtd',
+  }
+}
+
+function doctorsOnlyNewDoctorsFrom(day, runDate, { subject, ytdColumn, ownYtd }) {
   const report = pickEmail(day, subject)
   const parsed = report ? parseNewDoctors(report.html, runDate) : null
   if (parsed) return { ...parsed, source: 'report' }
   const ytd = pickEmail(day, /^YTD Booked Cases\s*-\s*Nadine/i)
   const table = ytd ? parseTable(ytd.html || '') : null
-  if (!table || !findCol(table.headers, 'Sales Value (Total)') || findCol(table.headers, ytdColumn)) return null
+  if (table && findCol(table.headers, ytdColumn)) return ownYtd ? newDoctorsFromOwnYtd(pickEmail(day, ownYtd), runDate) : null
+  if (!table || !findCol(table.headers, 'Sales Value (Total)')) return null
   return { current: [], previous: runDate.slice(5, 7) === '01' ? null : [], source: 'noBookings' }
 }
 

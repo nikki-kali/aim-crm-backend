@@ -54,12 +54,11 @@ function pickDailyMessage(dayOfMonth) {
 const goalsOf = ({ firstName, weekTarget, monthTarget }) => ({ firstName, weekTarget, monthTarget })
 const FREDERICK_GOALS = goalsOf(DOCTORS_ONLY_REPS['frederick@aimdentallab.com'])
 
-// Reps left off the picture and the caption:
-// - Frederick, for now (user, 2026-12-16), until his accounts are under his
-//   name in Evident. Remove his email here to bring the card back.
-// - Yoel, from now on (user, 2026-12-16): no Yoel numbers on any WhatsApp post.
-// Their Daily Sales Reports and the leadership dashboard are not affected.
-const HIDDEN_FROM_POST = ['frederick@aimdentallab.com', 'yoel@khdentallab.com']
+// Reps left off the picture: Yoel, from now on (user, 2026-12-16): no Yoel
+// numbers on any WhatsApp post. Yoel's Daily Sales Report and the leadership
+// dashboard are not affected. Frederick is back since 2026-12-17 (user), when
+// Evident showed the first case under that name.
+const HIDDEN_FROM_POST = ['yoel@khdentallab.com']
 
 // found = { current, previous } (this and last month's new doctors) or null.
 // A count that can't be known is null, shown as a dash, never 0.
