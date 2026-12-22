@@ -75,6 +75,12 @@ async function emailOnFile(email, query = (s, p) => db.query(s, p)) {
   return rows.length > 0
 }
 
+// Kings Highway tracking is paused (user, 2026-12-22): KH must never be sent
+// to the Aim website to track cases, and khdentallab.com has no tracking page
+// yet. KH pickups create no tracking request (routes/webLeads.js), and KH
+// requests and KH cases get no new-case emails. Existing rows are kept.
+const trackingAllowedFor = (brand) => brand !== 'Kings Highway'
+
 // Every case not yet sent to the request's address.
 async function findNewCases(today, query) {
   const { rows } = await query(
@@ -85,6 +91,7 @@ async function findNewCases(today, query) {
                    AND c.booked_on BETWEEN r.starts_on AND r.ends_on
                    AND coalesce(c.evident_status, '') <> 'Cancelled'
       WHERE r.unsubscribed_at IS NULL
+        AND r.brand <> 'Kings Highway' AND c.evident_customer_code NOT ILIKE 'KH%' -- KH paused, see trackingAllowedFor
         AND $1::date <= r.ends_on + ${GRACE_DAYS}
         AND NOT EXISTS (
               SELECT 1 FROM tracking_request_cases t JOIN tracking_requests r2 ON r2.id = t.request_id
@@ -172,5 +179,5 @@ async function notifyNewCasesForRequests({ send, today, query = (s, p) => db.que
 }
 
 module.exports = {
-  WINDOW_DAYS, enabled, addDays, createTrackingRequest, emailOnFile, TRACKING_NOTE, newCasesEmail, notifyNewCasesForRequests, findNewCases,
+  WINDOW_DAYS, enabled, trackingAllowedFor, addDays, createTrackingRequest, emailOnFile, TRACKING_NOTE, newCasesEmail, notifyNewCasesForRequests, findNewCases,
 }

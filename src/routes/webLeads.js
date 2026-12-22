@@ -296,7 +296,9 @@ router.post(
         // Case tracking: the cases this pickup brings in get emailed to the
         // requester once they're in Evident (services/caseTrackingRequests.js).
         let trackingNote = ''
-        if (trackingRequests.enabled()) {
+        // Not for Kings Highway for now: KH must never be sent to the Aim
+        // tracking page, and khdentallab.com has none yet (user, 2026-12-22).
+        if (trackingRequests.enabled() && trackingRequests.trackingAllowedFor(leadBrand)) {
           try {
             const made = await trackingRequests.createTrackingRequest({
               leadId: rows[0].id, kind: 'pickup', brand: leadBrand, email, phone, pickupDate, today: todayEt(),

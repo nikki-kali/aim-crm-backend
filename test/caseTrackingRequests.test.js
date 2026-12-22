@@ -125,3 +125,20 @@ test('failed code lookups: past 200, only networks that missed are turned away; 
   assert.equal(tooManyFailedLookups('1.1.1.1', t0), false) // a doctor elsewhere always gets in, however many guesses
   assert.equal(tooManyFailedLookups('10.0.5.200', t0 + FAILED_LOOKUP_WINDOW_MS + 1000), false)
 })
+
+// Kings Highway tracking is paused (user, 2026-12-22): KH must never be sent to
+// the Aim tracking page, and khdentallab.com has none yet.
+test('KH pause: no tracking requests for Kings Highway; KH excluded from new-case and status emails', async () => {
+  const tr = require('../src/services/caseTrackingRequests')
+  const cs = require('../src/services/caseStatusEmails')
+  assert.equal(tr.trackingAllowedFor('Kings Highway'), false)
+  assert.equal(tr.trackingAllowedFor('Aim Dental'), true)
+  let sql = ''
+  await tr.findNewCases('2026-12-22', async (s) => { sql = s; return { rows: [] } })
+  assert.match(sql, /r\.brand <> 'Kings Highway'/)
+  assert.match(sql, /evident_customer_code NOT ILIKE 'KH%'/)
+  let statusSql = ''
+  await cs.notifyCaseSubscribers({ today: '2026-12-22', send: async () => {}, query: async (s) => { statusSql = s; return { rows: [] } } })
+  assert.match(statusSql, /NOT ILIKE 'KH%'/)
+  assert.match(statusSql, /tr\.brand = 'Kings Highway'/)
+})

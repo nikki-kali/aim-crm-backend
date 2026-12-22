@@ -11,6 +11,13 @@ const TRACK_PAGE_URL = process.env.TRACK_PAGE_URL || 'https://aimdentallab.com/t
 
 const enabled = () => process.env.CASE_STATUS_EMAILS_ENABLED === 'true'
 
+// Kings Highway cases get no status emails for now (user, 2026-12-22): KH
+// must never be sent to the Aim website to track cases, and khdentallab.com
+// has no tracking page yet. Subscriptions are kept, not cancelled, so they
+// can resume once KH has its own page.
+const KH_PAUSED_SQL = `AND coalesce(c.evident_customer_code, '') NOT ILIKE 'KH%'
+       AND NOT EXISTS (SELECT 1 FROM tracking_requests tr WHERE tr.id = s.request_id AND tr.brand = 'Kings Highway')`
+
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
 const longDate = (pageDate) => {
@@ -128,6 +135,7 @@ async function notifyCaseSubscribers({ send, today, query = (s, p) => db.query(s
     `SELECT s.id AS sub_id, s.email, s.unsubscribe_token, s.last_state, s.request_id, ${CASE_FIELDS}
      FROM case_status_subscriptions s JOIN cases c ON c.id = s.case_id
      WHERE s.unsubscribed_at IS NULL AND c.tracking_token IS NOT NULL
+       ${KH_PAUSED_SQL}
      ORDER BY s.id`
   )
   const out = { checked: rows.length, sent: 0, failed: 0 }
