@@ -6,17 +6,9 @@
 const crypto = require('crypto')
 const db = require('../config/db')
 const { evidentTrackingView, stateKey, linkExpired, newTrackingToken, formatTrackingCode } = require('./caseTracking')
-
-const TRACK_PAGE_URL = process.env.TRACK_PAGE_URL || 'https://aimdentallab.com/track-case'
+const { SITES, siteForCode, urlLabel } = require('./trackSites')
 
 const enabled = () => process.env.CASE_STATUS_EMAILS_ENABLED === 'true'
-
-// Kings Highway cases get no status emails for now (user, 2026-12-22): KH
-// must never be sent to the Aim website to track cases, and khdentallab.com
-// has no tracking page yet. Subscriptions are kept, not cancelled, so they
-// can resume once KH has its own page.
-const KH_PAUSED_SQL = `AND coalesce(c.evident_customer_code, '') NOT ILIKE 'KH%'
-       AND NOT EXISTS (SELECT 1 FROM tracking_requests tr WHERE tr.id = s.request_id AND tr.brand = 'Kings Highway')`
 
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
@@ -26,10 +18,12 @@ const longDate = (pageDate) => {
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 }
 
-const caseLink = (token) => `${TRACK_PAGE_URL}?c=${encodeURIComponent(token)}`
-const unsubscribeLink = (token, unsub) => `${caseLink(token)}&u=${encodeURIComponent(unsub)}`
+// A case's private link, on the tracking page of the case's brand (a KH case
+// never links to the Aim site). `code` is the case's Evident customer code.
+const caseLink = (token, code) => `${SITES[siteForCode(code)].url}?c=${encodeURIComponent(token)}`
+const unsubscribeLink = (token, unsub, code) => `${caseLink(token, code)}&u=${encodeURIComponent(unsub)}`
 
-const labName = (code) => (/^KH/i.test(code || '') ? 'Kings Highway Dental Lab' : 'AIM Dental Laboratory')
+const labName = (code) => (siteForCode(code) === 'KH' ? 'Kings Highway Dental Lab' : 'AIM Dental Laboratory')
 
 function subjectFor(view) {
   const n = `Case ${view.caseNumber}`
@@ -43,7 +37,8 @@ function subjectFor(view) {
 
 // One status email. `first` is the sign-up confirmation.
 function statusEmail({ view, token, unsubscribeToken, customerCode, first = false, fromRequest = false }) {
-  const link = caseLink(token)
+  const site = SITES[siteForCode(customerCode)]
+  const link = caseLink(token, customerCode)
   const shownCode = formatTrackingCode(token)
   const est = longDate(view.estCompletionDate)
   const shipped = view.history.find((h) => h.stage === 'Shipped')
@@ -52,19 +47,19 @@ function statusEmail({ view, token, unsubscribeToken, customerCode, first = fals
     : `There's an update on case ${esc(view.caseNumber)}.`
   const html = `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f4f8fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#0f2b3a">
   <div style="max-width:520px;margin:32px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e3edf1">
-    <div style="background:#207290;padding:18px 28px"><span style="color:#fff;font-weight:700;font-size:15px">${esc(labName(customerCode))}</span></div>
+    <div style="background:${site.header};padding:18px 28px"><span style="color:#fff;font-weight:700;font-size:15px">${esc(labName(customerCode))}</span></div>
     <div style="padding:28px">
       <p style="margin:0 0 18px;font-size:14px;line-height:1.5">${lead}</p>
       <p style="margin:0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#5b7383">Case ${esc(view.caseNumber)}${view.patientInitials ? ` &middot; patient ${esc(view.patientInitials)}` : ''}</p>
-      <p style="margin:6px 0 0;font-size:24px;font-weight:700;color:#207290">${esc(view.onHold ? 'On hold' : view.status)}</p>
+      <p style="margin:6px 0 0;font-size:24px;font-weight:700;color:${site.header}">${esc(view.onHold ? 'On hold' : view.status)}</p>
       ${shipped && view.status === 'Shipped' ? `<p style="margin:6px 0 0;font-size:14px;color:#3d5564">Shipped ${esc(longDate(shipped.changedAt))}</p>` : ''}
       ${est ? `<p style="margin:6px 0 0;font-size:14px;color:#3d5564">${esc(view.estimateLabel)}: ${esc(est)}</p>` : ''}
       ${view.notice ? `<p style="margin:16px 0 0;padding:12px 14px;background:#fff7e6;border-radius:8px;font-size:14px;line-height:1.5">${esc(view.notice)}</p>` : ''}
       ${shownCode ? `<p style="margin:16px 0 0;font-size:14px;color:#3d5564">Tracking code: <strong style="font-family:Menlo,Consolas,monospace;color:#0f2b3a">${esc(shownCode)}</strong></p>` : ''}
-      <p style="margin:24px 0 0"><a href="${esc(link)}" style="display:inline-block;background:#06babe;color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 22px;border-radius:8px">See the case</a></p>
+      <p style="margin:24px 0 0"><a href="${esc(link)}" style="display:inline-block;background:${site.button};color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 22px;border-radius:8px">See the case</a></p>
     </div>
     <div style="padding:16px 28px;border-top:1px solid #e3edf1;font-size:12px;line-height:1.5;color:#5b7383">
-      ${fromRequest ? 'You sent us this case through our website.' : 'You asked for updates on this case at aimdentallab.com.'} <a href="${esc(unsubscribeLink(token, unsubscribeToken))}" style="color:#207290">Stop emails for this case</a>.
+      ${fromRequest ? 'You sent us this case through our website.' : `You asked for updates on this case at ${esc(urlLabel(siteForCode(customerCode)))}.`} <a href="${esc(unsubscribeLink(token, unsubscribeToken, customerCode))}" style="color:${site.header}">Stop emails for this case</a>.
     </div>
   </div></body></html>`
   return { subject: first ? `Updates on case ${view.caseNumber}` : subjectFor(view), html }
@@ -135,7 +130,6 @@ async function notifyCaseSubscribers({ send, today, query = (s, p) => db.query(s
     `SELECT s.id AS sub_id, s.email, s.unsubscribe_token, s.last_state, s.request_id, ${CASE_FIELDS}
      FROM case_status_subscriptions s JOIN cases c ON c.id = s.case_id
      WHERE s.unsubscribed_at IS NULL AND c.tracking_token IS NOT NULL
-       ${KH_PAUSED_SQL}
      ORDER BY s.id`
   )
   const out = { checked: rows.length, sent: 0, failed: 0 }

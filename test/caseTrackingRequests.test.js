@@ -126,19 +126,30 @@ test('failed code lookups: past 200, only networks that missed are turned away; 
   assert.equal(tooManyFailedLookups('10.0.5.200', t0 + FAILED_LOOKUP_WINDOW_MS + 1000), false)
 })
 
-// Kings Highway tracking is paused (user, 2026-12-22): KH must never be sent to
-// the Aim tracking page, and khdentallab.com has none yet.
-test('KH pause: no tracking requests for Kings Highway; KH excluded from new-case and status emails', async () => {
+// Kings Highway is tracked on its own page, never the Aim site (user, 2026-12-22).
+test('KH: requests get only their own brand\'s cases; KH emails link to the KH page in KH colors', async () => {
   const tr = require('../src/services/caseTrackingRequests')
   const cs = require('../src/services/caseStatusEmails')
-  assert.equal(tr.trackingAllowedFor('Kings Highway'), false)
-  assert.equal(tr.trackingAllowedFor('Aim Dental'), true)
   let sql = ''
   await tr.findNewCases('2026-12-22', async (s) => { sql = s; return { rows: [] } })
-  assert.match(sql, /r\.brand <> 'Kings Highway'/)
-  assert.match(sql, /evident_customer_code NOT ILIKE 'KH%'/)
-  let statusSql = ''
-  await cs.notifyCaseSubscribers({ today: '2026-12-22', send: async () => {}, query: async (s) => { statusSql = s; return { rows: [] } } })
-  assert.match(statusSql, /NOT ILIKE 'KH%'/)
-  assert.match(statusSql, /tr\.brand = 'Kings Highway'/)
+  assert.match(sql, /\(c\.evident_customer_code ILIKE 'KH%'\) = \(r\.brand = 'Kings Highway'\)/)
+
+  const note = tr.trackingNote('Kings Highway')
+  assert.match(note, /kh-pickup-scheduler\.vercel\.app\/track-case/)
+  assert.doesNotMatch(note, /aimdentallab/)
+  assert.match(tr.trackingNote('Aim Dental'), /aimdentallab\.com\/track-case/)
+
+  const view = { caseNumber: '20001', status: 'In Production', onHold: false, history: [], estCompletionDate: null, estimateLabel: 'Estimated', notice: null }
+  const kh = tr.newCasesEmail({ brand: 'Kings Highway', cases: [{ view, code: 'ABCDEFGHJK' }], unsubscribeUrl: cs.caseLink('ABCDEFGHJK', 'KH2101') + '&u=x' })
+  assert.match(kh.html, /kh-pickup-scheduler\.vercel\.app\/track-case\?c=ABCDEFGHJK/)
+  assert.doesNotMatch(kh.html, /aimdentallab/)
+  assert.match(kh.html, /#31799b/)
+
+  const st = cs.statusEmail({ view, token: 'ABCDEFGHJK', unsubscribeToken: 'u'.repeat(22), customerCode: 'KH2101' })
+  assert.match(st.html, /kh-pickup-scheduler\.vercel\.app\/track-case\?c=ABCDEFGHJK/)
+  assert.doesNotMatch(st.html, /aimdentallab|#06babe/)
+  assert.match(st.html, /Kings Highway Dental Lab/)
+  const aim = cs.statusEmail({ view, token: 'ABCDEFGHJK', unsubscribeToken: 'u'.repeat(22), customerCode: 'A1304', first: true })
+  assert.match(aim.html, /aimdentallab\.com\/track-case\?c=ABCDEFGHJK/)
+  assert.doesNotMatch(aim.html, /kh-pickup-scheduler/)
 })

@@ -11,6 +11,7 @@ const { CASE_FIELDS, subscribe, unsubscribe, ensureCaseTrackingCode, enabled: st
 const { requestVerification, verifyToken } = require('../services/emailVerification')
 const { sendEmail } = require('../services/email')
 const { todayEt } = require('../services/cronRuns')
+const { siteForCode, siteOfRequest } = require('../services/trackSites')
 
 const router = express.Router()
 
@@ -64,6 +65,11 @@ const onFile = (ev) => ({
 })
 
 const ensureTrackingToken = (ev) => ensureCaseTrackingCode(ev)
+
+// Each brand's page shows only its own cases: a KH case is never shown on the
+// Aim site, nor an Aim case on the KH page (user, 2026-12-22). A case from the
+// other brand gets the same "not found" answer as a wrong code.
+const onRightSite = (ev, req) => siteForCode(ev.evident_customer_code) === siteOfRequest(req)
 
 // What the page gets. `link` (the private code) only while the link is valid;
 // `canSubscribe` only when status emails are on and the case is still open.
@@ -144,7 +150,7 @@ router.get('/link/:token', rateLimiter({ windowMs: 10 * 60 * 1000, max: 60 }), a
     const token = normalizeTrackingCode(req.params.token)
     if (!evidentOn() || !token) { noteFailedLookup(req.ip); return res.status(404).json({ error: LINK_MESSAGE }) }
     const ev = await loadEvidentCase('c.tracking_token = $1', token)
-    if (!ev) { noteFailedLookup(req.ip); return res.status(404).json({ error: LINK_MESSAGE }) }
+    if (!ev || !onRightSite(ev, req)) { noteFailedLookup(req.ip); return res.status(404).json({ error: LINK_MESSAGE }) }
     const view = await publicView(ev, { giveLink: true })
     if (!view.link) return res.status(404).json({ error: LINK_MESSAGE })
     res.json(view)
@@ -168,7 +174,7 @@ router.post('/subscribe', rateLimiter({ windowMs: 10 * 60 * 1000, max: 10 }), as
       return res.status(400).json({ error: 'Enter a valid email address.' })
     }
     const ev = await loadEvidentCase('c.tracking_token = $1', link)
-    if (!ev) return res.status(404).json({ error: LINK_MESSAGE })
+    if (!ev || !onRightSite(ev, req)) return res.status(404).json({ error: LINK_MESSAGE })
     const view = await publicView(ev, { giveLink: true })
     if (!view.link) return res.status(404).json({ error: LINK_MESSAGE })
     if (!OPEN.has(view.status)) return res.status(409).json({ error: 'This case has already left the lab, so there are no more updates to send.' })
@@ -218,9 +224,12 @@ router.post(
       const evidentRef = evidentOn() ? evidentRefFromInput(caseNumber) : null
       if (evidentRef) {
         const ev = await loadEvidentCase('c.evident_case_number = $1', evidentRef)
-        if (!ev || !contactMatches(contact, onFile(ev))) return res.status(404).json({ error: NOT_FOUND_MESSAGE })
+        if (!ev || !onRightSite(ev, req) || !contactMatches(contact, onFile(ev))) return res.status(404).json({ error: NOT_FOUND_MESSAGE })
         return res.json(await publicView(ev, { giveLink: true }))
       }
+
+      // Older CRM-only cases are all Aim's: not on the KH page.
+      if (siteOfRequest(req) === 'KH') return res.status(404).json({ error: NOT_FOUND_MESSAGE })
 
       const { rows } = await db.query(
         `SELECT c.case_number, c.status, c.due_date, c.est_completion_date, c.doctor_email, c.doctor_phone, c.stage_history,
