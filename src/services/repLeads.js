@@ -28,15 +28,32 @@ function esc(v) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
+// The lead's owner: repName is "Usher for Yoel" when someone works from
+// another rep's leads, and the account belongs to Yoel.
+const salespersonOf = (repName) => String(repName).split(' for ').pop()
+
 function newLeadEmail({ lead, repName }) {
   const code = lead.evident_customer_code
+  const salesperson = salespersonOf(repName)
   const subject = code
-    ? `New lead for Evident: ${code} ${lead.doctor_name} (${repName})`
+    ? `Please set up in Evident: ${code} ${lead.doctor_name} (${salesperson})`
     : `New lead, no account number yet: ${lead.doctor_name} (${repName})`
-  const heading = code ? 'New lead for Evident' : 'New lead, no account number yet'
+  const heading = code ? 'Please set up this new doctor in Evident' : 'New lead, no account number yet'
   const intro = code
-    ? 'Please create this account in Evident with the account number below.'
+    ? 'Elizabeth, a sales rep added this doctor to the CRM. Please set them up as a new customer in Evident:'
     : `${repName} has no account number series for ${lead.brand} yet. Add one on the CRM's Users page. The lead gets its number the next time its status changes to Contacted or later, and another email comes here then.`
+  // The CRM finds the doctor's cases by this number and gives the doctor to
+  // Evident's salesperson, so both have to be entered as shown.
+  const steps = code ? [
+    `Account number: <b>${esc(code)}</b>, exactly as written`,
+    `Salesperson: <b>${esc(salesperson)}</b>`,
+    'Doctor, practice and contact details: from the table below',
+  ] : []
+  const stepsHtml = steps.length ? `
+  <ol style="margin:0 0 12px;padding-left:20px;font-size:14px;line-height:1.6">
+    ${steps.map((s) => `<li>${s}</li>`).join('\n    ')}
+  </ol>
+  <p style="margin:0 0 16px;font-size:13px;color:#64748b">The CRM finds this doctor's cases by the account number and credits them to the salesperson, so both need to match.</p>` : ''
   const rows = [
     ['Account number', code || 'Not set yet'],
     ['Sales rep', repName],
@@ -50,7 +67,7 @@ function newLeadEmail({ lead, repName }) {
   ]
   const html = `<div style="font-family:Arial,sans-serif;color:#1f2937;max-width:560px">
   <h2 style="margin:0 0 4px;color:#207290;font-size:18px">${esc(heading)}</h2>
-  <p style="margin:0 0 16px;font-size:13px;color:#64748b">${esc(intro)}</p>
+  <p style="margin:0 0 ${code ? '8px;font-size:14px;color:#1f2937' : '16px;font-size:13px;color:#64748b'}">${esc(intro)}</p>${stepsHtml}
   <table style="border-collapse:collapse;width:100%;font-size:14px">
     ${rows.map(([k, v]) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;color:#64748b;width:140px;vertical-align:top">${esc(k)}</td><td style="padding:6px 10px;border-bottom:1px solid #e5e7eb;white-space:pre-wrap">${esc(v) || '—'}</td></tr>`).join('\n    ')}
   </table>
@@ -58,13 +75,22 @@ function newLeadEmail({ lead, repName }) {
   return { subject, html }
 }
 
-// Tells the office (only) about a new lead: one email when its number is
-// assigned, or one saying it has none yet because the rep has no series for
-// that brand. Never fails the request that triggered it.
+// Elizabeth sets new doctors up in Evident, so the "please set up" email is
+// addressed to her, with the office and Ben copied (user's request, 2026-12-23).
+const EVIDENT_SETUP_TO = 'execassistant@aimdentallab.com'
+const EVIDENT_SETUP_CC = [OFFICE_EMAIL, 'ben@aimdentallab.com']
+
+// Tells about a new lead: when its number is assigned, asks Elizabeth to set
+// it up in Evident; when the rep has no series for that brand, tells the
+// office only. Never fails the request that triggered it.
 async function notifyOffice(lead, repName) {
   try {
     const { subject, html } = newLeadEmail({ lead, repName })
-    await sendEmail({ to: OFFICE_EMAIL, subject, html })
+    if (lead.evident_customer_code) {
+      await sendEmail({ to: EVIDENT_SETUP_TO, cc: EVIDENT_SETUP_CC, subject, html })
+    } else {
+      await sendEmail({ to: OFFICE_EMAIL, subject, html })
+    }
   } catch (err) {
     console.error('rep app: new-lead email to the office failed', err)
   }
