@@ -8,6 +8,9 @@ const { APPROVER_EMAIL } = require('../services/reportApproval')
 const { notifyCaseSubscribers, enabled: statusEmailsEnabled } = require('../services/caseStatusEmails')
 const { notifyNewCasesForRequests } = require('../services/caseTrackingRequests')
 const caseStatusReport = require('../services/caseStatusReport')
+const firstCaseBrevo = require('../services/firstCaseBrevo')
+
+const FIRST_CASE_NOTE_TO = 'media@aimdentallab.com'
 
 const CASE_STATUS_REPORT_JOB = 'case-status-report'
 
@@ -169,6 +172,19 @@ async function runEvidentCrmSyncJob({ source = 'cron', force = false, deps = {} 
       console.log('[evident-crm-sync] case status emails:', JSON.stringify(n))
     } catch (err) {
       console.error('[evident-crm-sync] case status emails failed:', err)
+    }
+  }
+  // Accounts that just sent their first case go to the media@ Brevo lists,
+  // whose automation sends the Book and Track Online email. Never throws.
+  const firstCases = deps.firstCases || firstCaseBrevo
+  if (apply && summaries.length && firstCases.enabled()) {
+    try {
+      const r = await firstCases.pushFirstCases({ today: day })
+      console.log('[evident-crm-sync] first-case Brevo:', JSON.stringify({ added: r.added.map((a) => a.code), waiting: r.waiting.map((a) => `${a.code} ${a.why}`), failed: r.failed.map((a) => `${a.code} ${a.why}`) }))
+      const note = firstCases.buildSummaryEmail(r, day)
+      if (note) await (deps.sendFirstCaseNote || ((msg) => sendEmail({ to: [FIRST_CASE_NOTE_TO], ...msg })))(note)
+    } catch (err) {
+      console.error('[evident-crm-sync] first-case Brevo failed:', err)
     }
   }
   if (apply) {
