@@ -296,7 +296,7 @@ router.post(
         // Case tracking: the cases this pickup brings in get emailed to the
         // requester once they're in Evident (services/caseTrackingRequests.js).
         let trackingNote = ''
-        if (trackingRequests.enabled()) {
+        if (trackingRequests.enabled() && trackingRequests.trackingAllowedFor(leadBrand)) {
           try {
             const made = await trackingRequests.createTrackingRequest({
               leadId: rows[0].id, kind: 'pickup', brand: leadBrand, email, phone, pickupDate, today: todayEt(),

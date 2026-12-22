@@ -48,4 +48,10 @@ function siteOfRequest(req, env = process.env) {
   return isKhOrigin(origin, env) ? 'KH' : 'AIM'
 }
 
-module.exports = { SITES, isKhCode, siteForCode, siteForBrand, urlLabel, isKhOrigin, siteOfRequest }
+// KH tracking emails (and KH pickups starting tracking) wait until the KH
+// page is live: set KH_TRACKING_ENABLED=true on Render once
+// KH_TRACK_PAGE_URL opens. Until then KH works as before 2026-12-22's
+// pause: no KH tracking emails, nothing deleted.
+const khTrackingOn = (env = process.env) => env.KH_TRACKING_ENABLED === 'true'
+
+module.exports = { khTrackingOn, SITES, isKhCode, siteForCode, siteForBrand, urlLabel, isKhOrigin, siteOfRequest }

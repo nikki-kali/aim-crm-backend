@@ -6,7 +6,7 @@
 const crypto = require('crypto')
 const db = require('../config/db')
 const { evidentTrackingView, stateKey, linkExpired, newTrackingToken, formatTrackingCode } = require('./caseTracking')
-const { SITES, siteForCode, urlLabel } = require('./trackSites')
+const { SITES, siteForCode, urlLabel, khTrackingOn } = require('./trackSites')
 
 const enabled = () => process.env.CASE_STATUS_EMAILS_ENABLED === 'true'
 
@@ -130,6 +130,7 @@ async function notifyCaseSubscribers({ send, today, query = (s, p) => db.query(s
     `SELECT s.id AS sub_id, s.email, s.unsubscribe_token, s.last_state, s.request_id, ${CASE_FIELDS}
      FROM case_status_subscriptions s JOIN cases c ON c.id = s.case_id
      WHERE s.unsubscribed_at IS NULL AND c.tracking_token IS NOT NULL
+       ${khTrackingOn() ? '' : "AND coalesce(c.evident_customer_code, '') NOT ILIKE 'KH%'"}
      ORDER BY s.id`
   )
   const out = { checked: rows.length, sent: 0, failed: 0 }

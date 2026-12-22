@@ -28,3 +28,32 @@ test('page addresses as shown in emails', () => {
   assert.equal(ts.urlLabel('AIM'), 'aimdentallab.com/track-case')
   assert.equal(ts.urlLabel('KH'), 'kh-pickup-scheduler.vercel.app/track-case')
 })
+
+test('KH tracking waits for KH_TRACKING_ENABLED', async () => {
+  const tr = require('../src/services/caseTrackingRequests')
+  const cs = require('../src/services/caseStatusEmails')
+  const run = async () => {
+    let a = ''
+    let b = ''
+    await tr.findNewCases('2026-12-22', async (s) => { a = s; return { rows: [] } })
+    await cs.notifyCaseSubscribers({ today: '2026-12-22', send: async () => {}, query: async (s) => { b = s; return { rows: [] } } })
+    return { a, b }
+  }
+  const before = process.env.KH_TRACKING_ENABLED
+  try {
+    delete process.env.KH_TRACKING_ENABLED
+    let r = await run()
+    assert.equal(tr.trackingAllowedFor('Kings Highway'), false)
+    assert.equal(tr.trackingAllowedFor('Aim Dental'), true)
+    assert.match(r.a, /r\.brand <> 'Kings Highway'/)
+    assert.match(r.b, /NOT ILIKE 'KH%'/)
+    process.env.KH_TRACKING_ENABLED = 'true'
+    r = await run()
+    assert.equal(tr.trackingAllowedFor('Kings Highway'), true)
+    assert.doesNotMatch(r.a, /r\.brand <> 'Kings Highway'/)
+    assert.doesNotMatch(r.b, /NOT ILIKE 'KH%'/)
+  } finally {
+    if (before === undefined) delete process.env.KH_TRACKING_ENABLED
+    else process.env.KH_TRACKING_ENABLED = before
+  }
+})

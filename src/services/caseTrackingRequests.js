@@ -19,7 +19,7 @@ const db = require('../config/db')
 const { evidentTrackingView, stateKey, formatTrackingCode } = require('./caseTracking')
 const { CASE_FIELDS, caseLink, ensureCaseTrackingCode, enabled, esc, longDate } = require('./caseStatusEmails')
 const { pickupBrand } = require('./email')
-const { SITES, siteForBrand, urlLabel } = require('./trackSites')
+const { SITES, siteForBrand, urlLabel, khTrackingOn } = require('./trackSites')
 
 const WINDOW_DAYS = 7
 // Cases booked on the last day of the window reach the CRM a day or more
@@ -51,6 +51,10 @@ async function createTrackingRequest({ leadId, kind, brand, email, phone, pickup
   )
   return rows[0] ? rows[0].id : null
 }
+
+// Whether a website request of this brand starts case tracking: KH only once
+// its own page is live (KH_TRACKING_ENABLED).
+const trackingAllowedFor = (brand) => siteForBrand(brand) !== 'KH' || khTrackingOn()
 
 // The paragraph added to the "We've received your request" emails, naming
 // the tracking page of the request's brand (never the Aim site for KH).
@@ -94,6 +98,7 @@ async function findNewCases(today, query) {
         -- Only the request's own brand: a KH request gets KH cases (tracked on
         -- the KH page), an Aim request Aim cases (user, 2026-12-22).
         AND (c.evident_customer_code ILIKE 'KH%') = (r.brand = 'Kings Highway')
+        ${khTrackingOn() ? '' : "AND r.brand <> 'Kings Highway' -- KH page not live yet (KH_TRACKING_ENABLED)"}
         AND $1::date <= r.ends_on + ${GRACE_DAYS}
         AND NOT EXISTS (
               SELECT 1 FROM tracking_request_cases t JOIN tracking_requests r2 ON r2.id = t.request_id
@@ -185,5 +190,5 @@ async function notifyNewCasesForRequests({ send, today, query = (s, p) => db.que
 }
 
 module.exports = {
-  WINDOW_DAYS, enabled, addDays, createTrackingRequest, emailOnFile, TRACKING_NOTE, trackingNote, newCasesEmail, notifyNewCasesForRequests, findNewCases,
+  WINDOW_DAYS, enabled, trackingAllowedFor, addDays, createTrackingRequest, emailOnFile, TRACKING_NOTE, trackingNote, newCasesEmail, notifyNewCasesForRequests, findNewCases,
 }
