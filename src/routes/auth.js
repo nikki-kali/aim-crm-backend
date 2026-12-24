@@ -6,6 +6,9 @@ const auth = require('../middleware/auth')
 
 const router = express.Router()
 
+// Face ID / fingerprint sign-in (passkeys): /api/auth/passkey/*
+router.use('/passkey', require('./passkeys'))
+
 // POST /api/auth/login
 router.post('/login', async (req, res, next) => {
   try {
